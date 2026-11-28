@@ -9,8 +9,11 @@
     start.bat            一键启动门户
     install-autostart.vbs 注册开机后台自启（备用，门户有开关）
     uninstall-autostart.vbs / stop.bat
-    .env / README.txt / README.md
+    .env.example / README.txt / README.md
     data\                运行时生成（数据库 / 登录态 / 下载 / 报告 / 日志）
+
+  包内**不带 .env**：配置一律由使用者自己产生（门户「环境配置」页保存时自动生成），
+  这样升级时覆盖整包不会冲掉别人的配置。不生成 .env 时程序按内置默认值运行。
 
   目标机器不需要装 Python，只要 Windows 10/11 64 位 + Chrome 或 Edge。
 
@@ -228,9 +231,9 @@ foreach ($name in @(".env.example", "README.md")) {
         Copy-Item -LiteralPath $src -Destination (Join-Path $stageFull $name) -Force
     }
 }
-# 首启配置：与 .env.example 一致（相对路径以包根目录为基准）
-Copy-Item -LiteralPath (Join-Path $stageFull ".env.example") -Destination (Join-Path $stageFull ".env") -Force
-Ok "app\ 与 .env 就绪"
+# 故意不生成 .env：包内的 .env 升级时会覆盖用户改过的配置。
+# 没有 .env 时程序按 Settings 默认值跑，用户在门户「环境配置」页保存后自动生成。
+Ok "app\ 与 .env.example 就绪（不生成 .env）"
 
 # ---------------- 4. 启动 / 自启脚本 ----------------
 

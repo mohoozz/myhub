@@ -51,7 +51,8 @@ data\                   数据目录
   serve.port              当前门户端口（服务运行时才有，关了会删掉）
   autostart.pyw           开机自启用的启动脚本，由页面开关自动生成，不要手动改
   tools\deno\             YouTube 解 JS 挑战用的 Deno（首次用到时自动下载）
-.env                    配置文件，门户「环境配置」页可直接改
+.env                    配置文件（首次在门户「环境配置」页保存后自动生成；
+                        没有它时按内置默认值运行，升级时不会被覆盖）
 start.bat               一键启动门户（带窗口）
 start-background.vbs    后台启动（无窗口）
 install-autostart.vbs   注册开机自启（备用，一般用页面开关）
@@ -67,4 +68,6 @@ README.md               项目完整说明（命令、配置项、设计要点�
 · YouTube 只能拿到封面图：缺 Deno，联网后双击 start.bat 启动一次，或在门户里按提示补装
 · 登录态过期：门户「概览」页重新点「登录」，或在命令行跑
   runtime\python.exe -m app login all
+· 想直接手改配置：把 .env.example 复制一份改名成 .env 再编辑；包内默认不带 .env
 · 换电脑 / 换目录：整个文件夹拷过去即可，路径都是相对的；相对路径以本文件夹为基准
+  （如果你已经生成过 .env，连它一起拷；没生成就不用管）
