@@ -8,7 +8,7 @@
 
 接口（按 bilibili-API-collect 的文档实现，写操作都要 csrf=bili_jct）：
 
-- 稍后观看列表: GET  x/v2/history/toview
+- 稍后观看列表: GET  x/v2/history/toview/web
 - 移出稍后观看: POST x/v2/history/toview/del          (aid, csrf)
 - 收藏夹清单:   GET  x/v3/fav/folder/created/list-all  (up_mid，取默认收藏夹)
 - 收藏夹内容:   GET  x/v3/fav/resource/list            (media_id, pn, ps<=20)
@@ -27,7 +27,7 @@ from app.utils import fmt_duration
 
 logger = logging.getLogger(__name__)
 
-_TOVIEW = "https://api.bilibili.com/x/v2/history/toview"
+_TOVIEW = "https://api.bilibili.com/x/v2/history/toview/web"
 _TOVIEW_DEL = "https://api.bilibili.com/x/v2/history/toview/del"
 _FAV_FOLDERS = "https://api.bilibili.com/x/v3/fav/folder/created/list-all"
 _FAV_LIST = "https://api.bilibili.com/x/v3/fav/resource/list"
@@ -107,7 +107,7 @@ class BilibiliWatchLaterSource(_BilibiliListSource):
     list_title = "B站稍后观看"
 
     def list_items(self) -> list[RawItem]:
-        data = self._get(_TOVIEW, referer=_WATCHLATER_REFERER)
+        data = self._get(_TOVIEW, {"jsonp": "jsonp"}, referer=_WATCHLATER_REFERER)
         code = data.get("code")
         if code == -101:
             raise SourceError("B 站未登录：先跑 python -m app login bilibili")
@@ -136,7 +136,7 @@ class BilibiliWatchLaterSource(_BilibiliListSource):
         if not wanted:
             return 0
         # 重新拉一次列表，拿到 bvid → aid 的映射；期间用户手动移除的条目自动跳过
-        data = self._get(_TOVIEW, referer=_WATCHLATER_REFERER)
+        data = self._get(_TOVIEW, {"jsonp": "jsonp"}, referer=_WATCHLATER_REFERER)
         if data.get("code") != 0:
             raise SourceError(
                 f"稍后观看接口错误：code={data.get('code')} {data.get('message')}"

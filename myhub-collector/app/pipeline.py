@@ -185,6 +185,11 @@ def collect_contents(
     since, until = day_range(day)
     source = build_source(platform)
     new_items = 0
+    # 列表型平台（稍后观看 / 收藏夹）没有「当天发布」的概念：统一归档到本次采集日，
+    # 否则按天查看和日报里永远看不到它们（视频本身可能是几年前发布的）。
+    list_stamp = (
+        datetime.combine(day, datetime.now().time()) if is_list_platform(platform) else None
+    )
 
     try:
         subs = session.exec(
@@ -206,7 +211,12 @@ def collect_contents(
                 time.sleep(settings.request_interval)
                 continue
 
-            added = sum(1 for item in items if _save_item(session, platform, sub.name, item))
+            added = 0
+            for item in items:
+                if list_stamp is not None:
+                    added += 1 if _save_list_item(session, platform, sub.name, item, list_stamp) else 0
+                elif _save_item(session, platform, sub.name, item):
+                    added += 1
             new_items += added
             if added:
                 logger.info("[%d/%d] %s：新增 %d 条", index, len(subs), sub.name, added)
@@ -215,6 +225,38 @@ def collect_contents(
         source.close()
 
     return new_items
+
+
+def _save_list_item(
+    session: Session, platform: str, sub_name: str, item: RawItem, stamp: datetime
+) -> bool:
+    """列表型平台入库：归档日期对齐本次采集日，并让旧的「超时长跳过」重新排队。"""
+    item.published_at = stamp
+    added = _save_item(session, platform, sub_name, item)
+
+    # 已在库里的条目也要改日期，否则第一次跑之前入库的记录仍散落在旧的发布日
+    content = session.exec(
+        select(Content).where(
+            Content.platform == platform, Content.content_id == item.content_id
+        )
+    ).first()
+    if content is not None and content.published_at != stamp:
+        content.published_at = stamp
+        session.add(content)
+        session.commit()
+
+    # 列表型平台不再按时长拦截，之前被判「超时长跳过」的放回待下载
+    dl = session.exec(
+        select(Download).where(
+            Download.platform == platform, Download.content_id == item.content_id
+        )
+    ).first()
+    if dl is not None and dl.status == "skipped" and (dl.error or "").startswith(DURATION_SKIP_PREFIX):
+        dl.status, dl.error = "pending", ""
+        dl.attempts, dl.path, dl.size, dl.finished_at = 0, "", 0, None
+        session.add(dl)
+        session.commit()
+    return added
 
 
 # ---------------- 下载 ----------------
@@ -411,6 +453,9 @@ def download_contents(
         max(int(settings.max_duration_minutes or 0), 0) * 60
         if enforce_duration_limit else 0
     )
+    # 列表型平台（稍后观看 / 收藏夹）是用户自己攒下来的，不做时长上限拦截，一律下载
+    if is_list_platform(platform):
+        duration_limit = 0
 
     # 上次异常退出留下的 running 任务重置为 pending
     for stale in session.exec(
