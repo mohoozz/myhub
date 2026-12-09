@@ -1,0 +1,1024 @@
+/**
+ * 渲染层播放会话状态（§4.3 / §4.7 / PC-601~604）：
+ * - 主进程是状态的唯一权威（`evt:player-state`），这里只做展示与手势转发；
+ * - `<video>` 由 PlayerLayer 命令式创建，full/mini 只换容器不重建；
+ * - 未缓冲 seek 先停帧（pause 不回报）、到目标后再恢复播放；
+ * - Tier B 流内时间轴从 0 开始，用 `sourceOffset` 映射回绝对位置；
+ * - 媒体键走 Media Session，Tier C 由主进程转发给 mpv。
+ */
+import { create } from 'zustand'
+import type {
+  PlayerReportKind,
+  PlayerSession,
+  PlayerState,
+  PlayerViewMode,
+  SubtitleCue
+} from '@shared/player'
+import { formatDuration } from '@shared/format'
+import type { IconName } from '../lib/icons'
+import { api, errorText, unwrap } from '../lib/api'
+import { useApp } from './app-store'
+
+export interface PlayerFeedback {
+  key: number
+  icon?: IconName
+  text: string
+  hint?: string
+}
+
+export interface OpenPlayerOptions {
+  startAt?: number
+  audioTrack?: number
+  audioOnly?: boolean
+  forceTier?: 'A' | 'B' | 'C'
+}
+
+interface PlayerUiState {
+  session: PlayerSession | null
+  status: PlayerState | null
+  mode: PlayerViewMode
+  floating: boolean
+  fullscreen: boolean
+  busy: boolean
+  error: { message: string; detail?: string } | null
+  time: number
+  bufferedEnd: number
+  duration: number
+  volume: number
+  muted: boolean
+  rate: number
+  desiredPlay: boolean
+  pendingResume: boolean
+  seekPending: boolean
+  locked: boolean
+  lockHint: boolean
+  chromeVisible: boolean
+  feedback: PlayerFeedback | null
+  subtitleTrackId: string | null
+  subtitleCues: SubtitleCue[]
+  subtitleVisible: boolean
+  subtitleDelay: number
+  nextDismissed: boolean
+  adoptSession(session: PlayerSession): void
+  open(connId: string, path: string, options?: OpenPlayerOptions): Promise<void>
+  close(): Promise<void>
+  togglePlay(): void
+  play(): void
+  pause(): void
+  seekTo(target: number, hint?: string): Promise<void>
+  seekBy(delta: number): void
+  setRate(rate: number): void
+  adjustRate(delta: number): void
+  setVolume(volume: number): void
+  adjustVolume(delta: number): void
+  toggleMute(): void
+  setMode(mode: PlayerViewMode): void
+  toggleFloat(): Promise<void>
+  toggleLock(): void
+  showLockHint(): void
+  setFullscreenState(fullscreen: boolean): void
+  toggleFullscreen(): void
+  selectSubtitle(trackId: string | null): Promise<void>
+  cycleSubtitle(): void
+  cycleAudio(): Promise<void>
+  setAudioTrack(index: number): Promise<void>
+  toggleAudioOnly(): Promise<void>
+  next(): Promise<void>
+  dismissNext(): void
+  screenshot(): Promise<void>
+  showFeedback(icon: IconName | undefined, text: string, hint?: string): void
+  pokeChrome(): void
+  report(kind: PlayerReportKind, extra?: Partial<PlayerState>): void
+  videoTime(currentTime: number, bufferedEnd: number): void
+  videoPlay(): void
+  videoPause(): void
+  videoWaiting(): void
+  videoSeeked(): void
+  videoEnded(): void
+  videoError(message: string): void
+  /** 起播前 / 运行中确认当前层无法解码 → 自动降级 */
+  videoUnsupported(message: string): Promise<void>
+}
+
+let videoElement: HTMLVideoElement | null = null
+/** Tier B 流内 0 对应的绝对秒数（-ss 预卷后时间轴归零） */
+let sourceOffset = 0
+let feedbackSeed = 0
+let feedbackTimer: number | null = null
+let chromeTimer: number | null = null
+let lockHintTimer: number | null = null
+let lastTimeReportAt = 0
+let lastProgressAt = 0
+let preparedSessionId: string | null = null
+let listenersBound = false
+let pendingOpen = 0
+/** 已尝试过降级的层（`sessionId:tier`），防止 A→B→A 反复重开 */
+let fallbackTriedKey: string | null = null
+let fallbackPending = false
+
+const CHROME_IDLE_MS = 3000
+const TIME_REPORT_MS = 1000
+const PROGRESS_SAVE_MS = 10_000
+const REMUX_PREROLL = 2
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+export function setVideoElement(element: HTMLVideoElement | null): void {
+  videoElement = element
+}
+
+export function getVideoElement(): HTMLVideoElement | null {
+  return videoElement
+}
+
+/** Tier A 直连：流时间轴即绝对时间 */
+export function resetSourceOffset(): void {
+  sourceOffset = 0
+}
+
+/** 从 remux URL 的 `start=` 推导时间轴偏移（对应 ffmpeg `-ss start-2`） */
+export function offsetFromRemuxUrl(url: string): number {
+  try {
+    const start = Number(new URL(url).searchParams.get('start') ?? '0')
+    if (!Number.isFinite(start) || start <= 0) return 0
+    return Math.max(0, start - REMUX_PREROLL)
+  } catch {
+    return 0
+  }
+}
+
+export function setSourceOffset(offset: number): void {
+  sourceOffset = Math.max(0, Number.isFinite(offset) ? offset : 0)
+}
+
+function absoluteTime(): number {
+  const video = videoElement
+  if (!video) return 0
+  return Math.max(0, sourceOffset + video.currentTime)
+}
+
+function bufferedEndOf(video: HTMLVideoElement): number {
+  const ranges = video.buffered
+  if (ranges.length === 0) return 0
+  return sourceOffset + ranges.end(Math.max(0, ranges.length - 1))
+}
+
+function clampRate(rate: number): number {
+  if (!Number.isFinite(rate)) return 1
+  return Math.max(0.25, Math.min(4, rate))
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(1, value))
+}
+
+async function loadSource(video: HTMLVideoElement, url: string): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      video.removeEventListener('loadedmetadata', done)
+      resolve()
+    }
+    video.addEventListener('loadedmetadata', done, { once: true })
+    video.src = url
+    video.load()
+  })
+}
+
+function syncMediaSession(session: PlayerSession): void {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: session.title || session.name,
+    artist: session.author ?? 'MyHub',
+    album: 'MyHub',
+    artwork: session.coverUrl ? [{ src: session.coverUrl }] : []
+  })
+}
+
+function syncPositionState(time: number, duration: number, rate: number): void {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+  if (!(duration > 0) || !Number.isFinite(time)) return
+  try {
+    navigator.mediaSession.setPositionState({
+      duration,
+      playbackRate: clampRate(rate),
+      position: Math.max(0, Math.min(duration, time))
+    })
+  } catch {
+    // duration / position 暂不合法时忽略
+  }
+}
+
+/** 字体按族名注册到渲染层，参与字幕族名匹配与字形覆盖兜底（PC-710） */
+async function registerSubtitleFonts(): Promise<void> {
+  try {
+    const { url, fonts } = unwrap(await api.player.fonts())
+    for (const file of fonts) {
+      const family = file.replace(/\.[^.]+$/, '')
+      try {
+        const face = new FontFace(family, `url("${url}/${encodeURIComponent(file)}")`)
+        await face.load()
+        document.fonts.add(face)
+      } catch {
+        // 单个字体不可用时继续，不阻塞播放
+      }
+    }
+  } catch {
+    // 字体目录不可用时静默降级为系统字体
+  }
+}
+
+export const usePlayer = create<PlayerUiState>((set, get) => {
+  const report = (kind: PlayerReportKind, extra: Partial<PlayerState> = {}): void => {
+    const session = get().session
+    if (!session) return
+    void api.player
+      .report({
+        sessionId: session.id,
+        kind,
+        engine: session.engine,
+        ...(extra.currentTime === undefined ? {} : { currentTime: extra.currentTime }),
+        ...(extra.duration === undefined ? {} : { duration: extra.duration }),
+        ...(extra.bufferedEnd === undefined ? {} : { bufferedEnd: extra.bufferedEnd }),
+        ...(extra.rate === undefined ? {} : { rate: extra.rate }),
+        ...(extra.error?.message ? { message: extra.error.message } : {})
+      })
+      .catch(() => undefined)
+  }
+
+  const saveProgress = (finished?: boolean): void => {
+    const { session, time, duration } = get()
+    if (!session || duration <= 0) return
+    void api.player
+      .progress({
+        currentTime: time,
+        duration,
+        percent: clamp01(time / duration),
+        finished: finished ?? time >= duration - 1
+      })
+      .catch(() => undefined)
+  }
+
+  const stopChromeTimer = (): void => {
+    if (chromeTimer !== null) window.clearTimeout(chromeTimer)
+    chromeTimer = null
+  }
+
+  const scheduleChromeHide = (): void => {
+    stopChromeTimer()
+    const state = get()
+    if (state.locked || state.mode !== 'full') return
+    if (state.status?.phase !== 'playing') return
+    chromeTimer = window.setTimeout(() => {
+      chromeTimer = null
+      const current = get()
+      if (current.status?.phase === 'playing' && !current.locked) {
+        set({ chromeVisible: false })
+      }
+    }, CHROME_IDLE_MS)
+  }
+
+  const applySessionExtras = (session: PlayerSession): void => {
+    if (preparedSessionId === session.id) return
+    preparedSessionId = session.id
+    const video = videoElement
+    if (session.engine === 'mpv') {
+      void api.player.setVolume(get().volume).catch(() => undefined)
+      void api.player.setSpeed(get().rate).catch(() => undefined)
+    } else if (video) {
+      video.playbackRate = get().rate
+      video.volume = get().muted ? 0 : get().volume
+    }
+    syncMediaSession(session)
+    void registerSubtitleFonts()
+    if (session.warning) useApp.getState().toast(session.warning)
+    const auto =
+      session.subtitleTracks.find((track) => track.kind === 'external') ??
+      session.subtitleTracks.find((track) => track.isDefault) ??
+      null
+    if (auto) void get().selectSubtitle(auto.id)
+    else set({ subtitleTrackId: null, subtitleCues: [], subtitleVisible: false })
+  }
+
+  const resetPlayer = (): void => {
+    if (feedbackTimer !== null) window.clearTimeout(feedbackTimer)
+    stopChromeTimer()
+    if (lockHintTimer !== null) window.clearTimeout(lockHintTimer)
+    feedbackTimer = null
+    lockHintTimer = null
+    preparedSessionId = null
+    lastTimeReportAt = 0
+    lastProgressAt = 0
+    sourceOffset = 0
+    fallbackTriedKey = null
+    fallbackPending = false
+    set({
+      session: null,
+      status: null,
+      busy: false,
+      error: null,
+      time: 0,
+      bufferedEnd: 0,
+      duration: 0,
+      desiredPlay: false,
+      pendingResume: false,
+      seekPending: false,
+      locked: false,
+      lockHint: false,
+      chromeVisible: true,
+      feedback: null,
+      subtitleTrackId: null,
+      subtitleCues: [],
+      subtitleVisible: false,
+      nextDismissed: false,
+      fullscreen: false,
+      mode: 'full'
+    })
+  }
+
+  const switchSession = async (task: () => Promise<unknown>): Promise<void> => {
+    pendingOpen += 1
+    set({ busy: true })
+    try {
+      await task()
+    } catch (error) {
+      set({ busy: false })
+      useApp.getState().toast(errorText(error), 'error')
+    } finally {
+      pendingOpen = Math.max(0, pendingOpen - 1)
+    }
+  }
+
+  return {
+    session: null,
+    status: null,
+    mode: 'full',
+    floating: false,
+    fullscreen: false,
+    busy: false,
+    error: null,
+    time: 0,
+    bufferedEnd: 0,
+    duration: 0,
+    volume: 1,
+    muted: false,
+    rate: 1,
+    desiredPlay: false,
+    pendingResume: false,
+    seekPending: false,
+    locked: false,
+    lockHint: false,
+    chromeVisible: true,
+    feedback: null,
+    subtitleTrackId: null,
+    subtitleCues: [],
+    subtitleVisible: true,
+    subtitleDelay: 0,
+    nextDismissed: false,
+
+    adoptSession(session) {
+      const previous = get().session
+      const same = previous?.id === session.id
+      set({
+        session,
+        busy: false,
+        error: null,
+        ...(same
+          ? {}
+          : {
+              time: session.startAt,
+              bufferedEnd: 0,
+              seekPending: false,
+              pendingResume: false,
+              nextDismissed: false,
+              desiredPlay: true
+            })
+      })
+      if (!same) {
+        set({ duration: session.duration })
+        applySessionExtras(session)
+      }
+    },
+
+    async open(connId, path, options = {}) {
+      // 从浏览页点同一文件：切回全屏而不是重开会话；已播完则从头重播
+      const current = get().session
+      if (
+        current &&
+        current.connId === connId &&
+        current.path === path &&
+        options.startAt === undefined &&
+        options.forceTier === undefined
+      ) {
+        const ended =
+          get().status?.ended === true || (get().duration > 0 && get().time >= get().duration - 1)
+        if (!ended) {
+          if (get().floating) {
+            try {
+              await api.player.exitFloat()
+            } catch {
+              // 已不在悬浮态时忽略
+            }
+          }
+          set({ floating: false, mode: 'full', chromeVisible: true, locked: false })
+          if (useApp.getState().settings['player.startFullscreen']) set({ fullscreen: true })
+          return
+        }
+      }
+      pendingOpen += 1
+      fallbackTriedKey = null
+      const preferredSpeed = useApp.getState().settings['player.defaultSpeed']
+      set({
+        busy: true,
+        error: null,
+        mode: 'full',
+        locked: false,
+        chromeVisible: true,
+        nextDismissed: false,
+        rate: clampRate(preferredSpeed > 0 ? preferredSpeed : 1)
+      })
+      try {
+        const session = unwrap(
+          await api.player.open({
+            connId,
+            path,
+            ...(options.startAt === undefined ? {} : { startAt: options.startAt }),
+            ...(options.audioTrack === undefined ? {} : { audioTrack: options.audioTrack }),
+            ...(options.audioOnly === undefined ? {} : { audioOnly: options.audioOnly }),
+            ...(options.forceTier === undefined ? {} : { forceTier: options.forceTier })
+          })
+        )
+        get().adoptSession(session)
+        if (useApp.getState().settings['player.startFullscreen']) {
+          set({ fullscreen: true })
+          if (session.engine === 'mpv') void api.player.setFullscreen(true).catch(() => undefined)
+        }
+      } catch (error) {
+        set({ busy: false, session: null, status: null, error: { message: errorText(error) } })
+      } finally {
+        pendingOpen = Math.max(0, pendingOpen - 1)
+      }
+    },
+
+    async close() {
+      const floating = get().floating
+      if (get().session) saveProgress()
+      resetPlayer()
+      try {
+        if (floating) await api.player.exitFloat()
+        await api.player.close()
+      } catch {
+        // 会话已终止时忽略
+      }
+    },
+
+    togglePlay() {
+      const { session, status } = get()
+      if (!session) return
+      if (session.engine === 'mpv') {
+        const ended = status?.ended === true || status?.phase === 'ended'
+        const playing = status?.phase === 'playing' || status?.phase === 'buffering'
+        void api.player.setPaused(ended ? false : playing).catch(() => undefined)
+        return
+      }
+      const video = videoElement
+      if (!video) return
+      if (status?.ended === true || video.ended) {
+        // 播完再播从头：归零 + 复位进度，主进程收到 playing 解除结束锁定
+        video.currentTime = 0
+        set({ time: 0, seekPending: false })
+        report('seeking', { currentTime: 0 })
+        void api.player
+          .progress({ currentTime: 0, duration: get().duration, percent: 0, finished: false })
+          .catch(() => undefined)
+      }
+      if (video.paused) get().play()
+      else get().pause()
+    },
+
+    play() {
+      const session = get().session
+      if (!session) return
+      set({ desiredPlay: true })
+      if (session.engine === 'mpv') {
+        void api.player.setPaused(false).catch(() => undefined)
+        return
+      }
+      const video = videoElement
+      if (!video) return
+      void video.play().catch((error: unknown) => get().videoError(errorText(error)))
+      get().pokeChrome()
+    },
+
+    pause() {
+      const session = get().session
+      if (!session) return
+      if (session.engine === 'mpv') {
+        void api.player.setPaused(true).catch(() => undefined)
+        return
+      }
+      videoElement?.pause()
+      stopChromeTimer()
+      set({ chromeVisible: true })
+    },
+
+    async seekTo(target, hint) {
+      const { session } = get()
+      if (!session) return
+      if (session.engine === 'mpv') {
+        set({ time: target })
+        try {
+          unwrap(await api.player.seek(target))
+        } catch (error) {
+          get().videoError(errorText(error))
+        }
+        get().showFeedback('forward', formatDuration(target), hint)
+        return
+      }
+      const video = videoElement
+      if (!video) return
+      const duration = get().duration || session.duration
+      const clamped = Math.max(0, duration > 0 ? Math.min(duration - 0.2, target) : target)
+      const bufferedEnd = Math.max(get().bufferedEnd, bufferedEndOf(video))
+      const needsPause = clamped > bufferedEnd + 0.25
+      const wasPlaying = !video.paused
+      set({ time: clamped, seekPending: true })
+      if (needsPause && wasPlaying) {
+        // 未缓冲 seek 先停帧：此帧 pause() 不回报，避免菊花消失 / 进度回弹
+        set({ pendingResume: true })
+        video.pause()
+      }
+      try {
+        const outcome = unwrap(await api.player.seek(clamped))
+        if (outcome.tier === 'B' && outcome.remuxUrl) {
+          setSourceOffset(offsetFromRemuxUrl(outcome.remuxUrl))
+          await loadSource(video, outcome.remuxUrl)
+          video.currentTime = Math.max(0, clamped - sourceOffset)
+          set({ time: clamped, seekPending: false, pendingResume: false })
+          report('seeked', { currentTime: clamped })
+          if (get().desiredPlay || wasPlaying) void video.play().catch(() => undefined)
+        } else if (outcome.tier === 'A') {
+          video.currentTime = clamped
+        }
+      } catch (error) {
+        set({ seekPending: false, pendingResume: false })
+        get().videoError(errorText(error))
+      }
+      get().showFeedback('forward', formatDuration(clamped), hint)
+      get().pokeChrome()
+    },
+
+    seekBy(delta) {
+      const { time, duration } = get()
+      const target = Math.max(0, duration > 0 ? Math.min(duration, time + delta) : time + delta)
+      void get().seekTo(target, `${delta > 0 ? '+' : ''}${Math.round(delta)}s`)
+    },
+
+    setRate(rate) {
+      const next = clampRate(rate)
+      set({ rate: next })
+      const video = videoElement
+      if (video) video.playbackRate = next
+      report('time', { currentTime: get().time, rate: next })
+      if (get().session?.engine === 'mpv') {
+        void api.player.setSpeed(next).catch(() => undefined)
+      }
+      get().showFeedback(undefined, `${next}×`, '倍速')
+    },
+
+    adjustRate(delta) {
+      const current = get().rate
+      const idx = RATES.findIndex((item) => Math.abs(item - current) < 0.001)
+      const base = idx < 0 ? 2 : idx
+      const nextIdx = Math.max(0, Math.min(RATES.length - 1, base + (delta > 0 ? 1 : -1)))
+      get().setRate(RATES[nextIdx] as number)
+    },
+
+    setVolume(volume) {
+      const next = clamp01(volume)
+      set({ volume: next, ...(next > 0 && get().muted ? { muted: false } : {}) })
+      const video = videoElement
+      if (video) video.volume = next
+      if (get().session?.engine === 'mpv') {
+        void api.player.setVolume(next).catch(() => undefined)
+      }
+      get().showFeedback(next === 0 ? 'volume-x' : 'volume', `${Math.round(next * 100)}%`, '音量')
+    },
+
+    adjustVolume(delta) {
+      get().setVolume(get().volume + delta)
+    },
+
+    toggleMute() {
+      const muted = !get().muted
+      set({ muted })
+      const video = videoElement
+      if (video) video.muted = muted
+      if (get().session?.engine === 'mpv') {
+        void api.player.setVolume(muted ? 0 : get().volume).catch(() => undefined)
+      }
+      get().showFeedback(muted ? 'volume-x' : 'volume', muted ? '静音' : '取消静音')
+    },
+
+    setMode(mode) {
+      if (mode !== 'full' && get().session?.engine === 'mpv') {
+        useApp.getState().toast('兼容层（mpv）播放暂不支持 mini 模式')
+        return
+      }
+      stopChromeTimer()
+      set({ mode, chromeVisible: true, ...(mode === 'full' ? {} : { fullscreen: false }) })
+      if (mode === 'full') scheduleChromeHide()
+    },
+
+    async toggleFloat() {
+      if (get().session?.engine === 'mpv') {
+        useApp.getState().toast('兼容层（mpv）播放暂不支持悬浮小窗')
+        return
+      }
+      const floating = get().floating
+      try {
+        if (floating) {
+          await api.player.exitFloat()
+          set({ floating: false, mode: 'full' })
+        } else {
+          await api.player.enterFloat()
+          set({ floating: true, mode: 'mini' })
+        }
+      } catch (error) {
+        useApp.getState().toast(errorText(error), 'error')
+      }
+    },
+
+    toggleLock() {
+      const locked = !get().locked
+      stopChromeTimer()
+      set({ locked, chromeVisible: !locked, lockHint: locked })
+      if (lockHintTimer !== null) window.clearTimeout(lockHintTimer)
+      lockHintTimer = null
+      if (locked) {
+        lockHintTimer = window.setTimeout(() => {
+          lockHintTimer = null
+          set({ lockHint: false })
+        }, 1800)
+      }
+      get().showFeedback(locked ? 'lock' : 'unlock', locked ? '已锁定' : '已解锁')
+    },
+
+    showLockHint() {
+      if (!get().locked) return
+      set({ lockHint: true })
+      if (lockHintTimer !== null) window.clearTimeout(lockHintTimer)
+      lockHintTimer = window.setTimeout(() => {
+        lockHintTimer = null
+        set({ lockHint: false })
+      }, 1800)
+    },
+
+    setFullscreenState(fullscreen) {
+      set({ fullscreen })
+      if (!fullscreen) {
+        if (get().session?.engine === 'mpv') {
+          void api.player.setFullscreen(false).catch(() => undefined)
+        }
+        get().pokeChrome()
+      }
+    },
+
+    toggleFullscreen() {
+      const next = !get().fullscreen
+      set({ fullscreen: next })
+      if (get().session?.engine === 'mpv') {
+        void api.player.setFullscreen(next).catch(() => undefined)
+      }
+    },
+
+    async selectSubtitle(trackId) {
+      if (!trackId) {
+        set({ subtitleTrackId: null, subtitleCues: [], subtitleVisible: false })
+        return
+      }
+      set({ subtitleTrackId: trackId, subtitleVisible: true })
+      try {
+        const cues = unwrap(await api.player.readSubtitle(trackId))
+        if (get().subtitleTrackId === trackId) {
+          set({
+            subtitleCues: cues,
+            subtitleDelay: useApp.getState().settings['player.subtitleDelay']
+          })
+        }
+      } catch (error) {
+        useApp.getState().toast(`字幕加载失败：${errorText(error)}`, 'error')
+        set({ subtitleTrackId: null, subtitleCues: [] })
+      }
+    },
+
+    cycleSubtitle() {
+      const { session, subtitleTrackId, subtitleVisible } = get()
+      if (!session) return
+      if (subtitleTrackId && subtitleVisible) {
+        set({ subtitleVisible: false })
+        get().showFeedback('subtitle', '字幕关闭')
+        return
+      }
+      if (subtitleTrackId) {
+        set({ subtitleVisible: true })
+        get().showFeedback('subtitle', '字幕开启')
+        return
+      }
+      const first = session.subtitleTracks[0]
+      if (!first) {
+        get().showFeedback('subtitle', '无可用字幕')
+        return
+      }
+      void get().selectSubtitle(first.id)
+      get().showFeedback('subtitle', first.label)
+    },
+
+    async cycleAudio() {
+      const { session } = get()
+      if (!session || session.audioTracks.length <= 1) return
+      await get().setAudioTrack((session.audioTrack + 1) % session.audioTracks.length)
+    },
+
+    async setAudioTrack(index) {
+      const { session } = get()
+      if (!session) return
+      await switchSession(() => api.player.setAudioTrack(index))
+    },
+
+    async toggleAudioOnly() {
+      const { session } = get()
+      if (!session || session.mediaType === 'audio') return
+      await switchSession(() => api.player.setAudioOnly(!session.audioOnly))
+    },
+
+    async next() {
+      const { session } = get()
+      if (!session?.next) return
+      saveProgress()
+      await switchSession(async () => {
+        const nextSession = unwrap(await api.player.next())
+        preparedSessionId = null
+        get().adoptSession(nextSession)
+      })
+    },
+
+    dismissNext() {
+      set({ nextDismissed: true })
+    },
+
+    async screenshot() {
+      const video = videoElement
+      const session = get().session
+      if (!session) return
+      const stem = session.name.replace(/\.[^.]+$/, '')
+      const name = `${stem}-${Math.round(get().time)}s.png`
+      if (session.engine === 'mpv') {
+        try {
+          const result = unwrap(await api.player.screenshot(name))
+          if (result.path) get().showFeedback(undefined, '已保存截图')
+        } catch (error) {
+          useApp.getState().toast(errorText(error), 'error')
+        }
+        return
+      }
+      if (!video || !video.videoWidth || !video.videoHeight) return
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = video.videoWidth
+        canvas.height = video.videoHeight
+        const context = canvas.getContext('2d')
+        if (!context) return
+        context.drawImage(video, 0, 0, canvas.width, canvas.height)
+        const dataUrl = canvas.toDataURL('image/png')
+        unwrap(await api.files.saveImage(dataUrl, name))
+        get().showFeedback(undefined, '已保存截图')
+      } catch (error) {
+        useApp.getState().toast(errorText(error), 'error')
+      }
+    },
+
+    showFeedback(icon, text, hint) {
+      if (feedbackTimer !== null) window.clearTimeout(feedbackTimer)
+      set({
+        feedback: {
+          key: ++feedbackSeed,
+          ...(icon ? { icon } : {}),
+          text,
+          ...(hint ? { hint } : {})
+        }
+      })
+      feedbackTimer = window.setTimeout(() => {
+        feedbackTimer = null
+        set({ feedback: null })
+      }, 800)
+    },
+
+    pokeChrome() {
+      stopChromeTimer()
+      if (!get().chromeVisible) set({ chromeVisible: true })
+      scheduleChromeHide()
+    },
+
+    report,
+
+    videoTime(currentTime, bufferedEnd) {
+      const { session } = get()
+      if (!session) return
+      const time = Math.max(0, sourceOffset + currentTime)
+      const buffered = Math.max(0, sourceOffset + bufferedEnd)
+      const duration = get().duration || session.duration
+      set({ time, bufferedEnd: buffered, duration })
+      const now = Date.now()
+      if (now - lastTimeReportAt >= TIME_REPORT_MS) {
+        lastTimeReportAt = now
+        report('time', { currentTime: time, bufferedEnd: buffered, duration })
+      }
+      if (now - lastProgressAt >= PROGRESS_SAVE_MS) {
+        lastProgressAt = now
+        saveProgress()
+      }
+      syncPositionState(time, duration, get().rate)
+      if (get().pendingResume && get().seekPending && !videoElement?.paused) {
+        set({ seekPending: false, pendingResume: false })
+      }
+    },
+
+    videoPlay() {
+      set({ desiredPlay: true })
+      report('playing', { currentTime: absoluteTime() })
+      get().pokeChrome()
+    },
+
+    videoPause() {
+      if (get().busy) return
+      if (get().seekPending && get().pendingResume) return
+      set({ desiredPlay: false })
+      report('pause', { currentTime: absoluteTime() })
+      saveProgress()
+      stopChromeTimer()
+      set({ chromeVisible: true })
+    },
+
+    videoWaiting() {
+      report('buffering', { currentTime: absoluteTime() })
+    },
+
+    videoSeeked() {
+      const { pendingResume, desiredPlay } = get()
+      set({ seekPending: false })
+      report('seeked', { currentTime: absoluteTime() })
+      if (pendingResume && desiredPlay) {
+        set({ pendingResume: false })
+        void videoElement?.play().catch(() => undefined)
+      }
+    },
+
+    videoEnded() {
+      saveProgress(true)
+      set({ desiredPlay: false, chromeVisible: true, nextDismissed: false })
+      stopChromeTimer()
+      report('ended', { currentTime: get().duration })
+    },
+
+    videoError(message) {
+      const session = get().session
+      const mediaError = videoElement?.error
+      // 真实解码/网络错误才降级；play() 被拒（缺少手势）等不重开会话
+      if (session && session.engine !== 'mpv' && mediaError) {
+        if (mediaError.code === 2) {
+          // MEDIA_ERR_NETWORK：先让主进程探活回环代理、换端口重试一次，再降级
+          void (async () => {
+            try {
+              const next = unwrap(await api.player.retrySource())
+              if (next) {
+                preparedSessionId = null
+                get().adoptSession(next)
+                return
+              }
+            } catch {
+              // 探活失败继续走降级
+            }
+            await get().videoUnsupported(message || '媒体读取失败')
+          })()
+          return
+        }
+        void get().videoUnsupported(message)
+        return
+      }
+      report('error', message ? { error: { message } } : {})
+      set({ error: { message }, busy: false, chromeVisible: true })
+    },
+
+    async videoUnsupported(message) {
+      const { session } = get()
+      if (!session || session.engine === 'mpv') {
+        report('error', { error: { message } })
+        set({ error: { message }, busy: false, chromeVisible: true })
+        return
+      }
+      const key = `${session.id}:${session.tier}`
+      if (fallbackPending || fallbackTriedKey === key) {
+        report('error', { error: { message } })
+        set({ error: { message }, busy: false, chromeVisible: true })
+        return
+      }
+      fallbackPending = true
+      fallbackTriedKey = key
+      set({ busy: true, chromeVisible: true })
+      const at = get().time
+      try {
+        const next = unwrap(await api.player.fallback(session.tier, at))
+        preparedSessionId = null
+        get().adoptSession(next)
+        if (next.warning) useApp.getState().toast(next.warning)
+        if (next.tier === session.tier) {
+          const detail = `${message}（没有可用的兼容层）`
+          report('error', { error: { message: detail } })
+          set({ error: { message: detail }, busy: false, chromeVisible: true })
+        }
+      } catch (error) {
+        const detail = `${message}；${errorText(error)}`
+        report('error', { error: { message: detail } })
+        set({ error: { message: detail }, busy: false, chromeVisible: true })
+      } finally {
+        fallbackPending = false
+      }
+    }
+  }
+})
+
+/** 事件桥：只注册一次（由 App / Tier C 控制窗在挂载时调用） */
+export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void {
+  if (listenersBound) return
+  listenersBound = true
+
+  api.on('evt:player-session', (session) => {
+    if (!session) {
+      if (pendingOpen > 0 || usePlayer.getState().busy) return
+      if (usePlayer.getState().session) {
+        usePlayer.setState({ session: null, status: null, desiredPlay: false })
+      }
+      return
+    }
+    usePlayer.getState().adoptSession(session)
+  })
+
+  api.on('evt:player-state', (status) => {
+    const state = usePlayer.getState()
+    if (state.session && status.sessionId && status.sessionId !== state.session.id) return
+    usePlayer.setState({ status })
+    if (status.duration > 0 && status.duration !== state.duration) {
+      usePlayer.setState({ duration: status.duration })
+    }
+    if (status.phase === 'playing') {
+      if (state.session?.engine === 'mpv') {
+        usePlayer.setState({ time: status.currentTime })
+        syncPositionState(status.currentTime, status.duration, status.rate)
+      } else if (state.pendingResume && state.desiredPlay && videoElement?.paused) {
+        usePlayer.setState({ pendingResume: false, seekPending: false })
+        void videoElement.play().catch(() => undefined)
+      }
+      usePlayer.getState().pokeChrome()
+    }
+    if (status.phase === 'ended') {
+      usePlayer.setState({ chromeVisible: true, nextDismissed: false })
+    }
+    if (status.phase === 'error' && status.error) {
+      usePlayer.setState({ error: status.error, chromeVisible: true })
+    }
+  })
+
+  api.on('evt:player-float', ({ floating }) => {
+    usePlayer.setState({ floating, mode: floating ? 'mini' : 'full' })
+  })
+
+  api.on('evt:player-fullscreen', ({ fullscreen }) => {
+    usePlayer.setState({ fullscreen })
+    if (!fullscreen) usePlayer.getState().pokeChrome()
+  })
+
+  if (
+    options.mediaSession !== false &&
+    typeof navigator !== 'undefined' &&
+    'mediaSession' in navigator
+  ) {
+    const media = navigator.mediaSession
+    const safe = (action: MediaSessionAction, handler: MediaSessionActionHandler): void => {
+      try {
+        media.setActionHandler(action, handler)
+      } catch {
+        // 平台不支持该动作
+      }
+    }
+    safe('play', () => usePlayer.getState().play())
+    safe('pause', () => usePlayer.getState().pause())
+    safe('nexttrack', () => void usePlayer.getState().next())
+    safe('previoustrack', () => void usePlayer.getState().seekTo(0))
+    safe('seekbackward', (details) => usePlayer.getState().seekBy(-(details.seekOffset ?? 10)))
+    safe('seekforward', (details) => usePlayer.getState().seekBy(details.seekOffset ?? 10))
+    safe('stop', () => void usePlayer.getState().close())
+    safe('seekto', (details) => {
+      if (details.seekTime !== undefined) void usePlayer.getState().seekTo(details.seekTime)
+    })
+  }
+}

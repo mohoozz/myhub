@@ -71,23 +71,23 @@
 
 ### 0.2 工程脚手架（M0）
 
-- [ ] `electron-vite` 工程初始化（应用名 `MyHub`、`appId com.myhub.desktop`、v1.0.0、TS strict）
-- [ ] `electron-builder.yml`：NSIS/MSIX（Win）+ DMG（mac）、`extraResources`（`resources/`）、`asarUnpack`（better-sqlite3）
-- [ ] `tsconfig` 三段拆分（`node` / `web` / 根引用）；`paths` 别名 `@shared` `@main` `@renderer`
-- [ ] ESLint + Prettier：`no-restricted-imports` 强制 **renderer 不得 import Node 模块**、**main 不得 import React**
-- [ ] Vitest 接入 + 覆盖率门槛（`src/main` 纯函数 ≥ 70%）
-- [ ] `src/shared/ipc.ts` 频道契约（类型化 `IpcContract`）+ `withInvoke` 包装器；`ipcMain.handle` 全部从此表推导
-- [ ] preload `contextBridge` 暴露 `window.myhub` 白名单 API（**不暴露 `ipcRenderer` 本体**）
-- [ ] `app://` 自定义协议（限 `resources/` 与缓存目录，路径规范化 + 前缀校验防穿越）
-- [ ] 单实例 `requestSingleInstanceLock` + `second-instance` 携带文件参数激活
-- [ ] 启动 Loading 窗 + `show:false`/`ready-to-show`（**不出现长白屏**）+ 窗口 bounds 记忆
-- [ ] 应用图标全套：`build/icon.ico`（16~256 多尺寸）/ `icon.icns` / `icon.png`（512）
-- [ ] 设计令牌落地：把 `prototype/_shared.css` 的设计变量移植为 `renderer/src/theme/tokens.css`（亮/暗两套 + `data-theme` 切换）
-- [ ] 日志与崩溃（PC-707 脚手架部分）：`AppLogger`（按天滚动、7 份、分模块 tag、脱敏）+ `crashReporter.start()` + `uncaughtException/unhandledRejection` + `render-process-gone`/`child-process-gone`
-- [ ] `scripts/fetch-binaries.mjs`：下载 ffmpeg/ffprobe/mpv（LGPL 构建）→ **校验 SHA256** → 落 `resources/bin/<platform>/`
-- [ ] `scripts/ci.mjs`：`tsc --noEmit` → ESLint → Vitest → `electron-builder --dir`
-- [ ] **许可门禁脚本**：断言 `ffmpeg -version` 不含 `--enable-gpl`；`license-checker` 白名单校验
-- [ ] `README.md`：环境要求、构建/调试/打包说明、目录结构、**LGPL 合规说明与二进制替换方法**
+- [x] `electron-vite` 工程初始化（应用名 `MyHub`、`appId com.myhub.desktop`、v1.0.0、TS strict）
+- [x] `electron-builder.yml`：NSIS/MSIX（Win）+ DMG（mac）、`extraResources`（`resources/`）、`asarUnpack`（better-sqlite3）
+- [x] `tsconfig` 三段拆分（`node` / `web` / 根引用）；`paths` 别名 `@shared` `@main` `@renderer`
+- [x] ESLint + Prettier：`no-restricted-imports` 强制 **renderer 不得 import Node 模块**、**main 不得 import React**
+- [x] Vitest 接入 + 覆盖率门槛（`src/main` 纯函数 ≥ 70%）
+- [x] `src/shared/ipc.ts` 频道契约（类型化 `IpcContract`）+ `withInvoke` 包装器；`ipcMain.handle` 全部从此表推导
+- [x] preload `contextBridge` 暴露 `window.myhub` 白名单 API（**不暴露 `ipcRenderer` 本体**）
+- [x] `app://` 自定义协议（限 `resources/` 与缓存目录，路径规范化 + 前缀校验防穿越）
+- [x] 单实例 `requestSingleInstanceLock` + `second-instance` 携带文件参数激活
+- [x] 启动 Loading 窗 + `show:false`/`ready-to-show`（**不出现长白屏**）+ 窗口 bounds 记忆
+- [x] 应用图标全套：`build/icon.ico`（16~256 多尺寸）/ `icon.icns` / `icon.png`（512）
+- [x] 设计令牌落地：把 `prototype/_shared.css` 的设计变量移植为 `renderer/src/theme/tokens.css`（亮/暗两套 + `data-theme` 切换）
+- [x] 日志与崩溃（PC-707 脚手架部分）：`AppLogger`（按天滚动、7 份、分模块 tag、脱敏）+ `crashReporter.start()` + `uncaughtException/unhandledRejection` + `render-process-gone`/`child-process-gone`
+- [x] `scripts/fetch-binaries.mjs`：下载 ffmpeg/ffprobe/mpv（LGPL 构建）→ **校验 SHA256** → 落 `resources/bin/<platform>/`
+- [x] `scripts/ci.mjs`：`tsc --noEmit` → ESLint → Vitest → `electron-builder --dir`
+- [x] **许可门禁脚本**：断言 `ffmpeg -version` 不含 `--enable-gpl`；`license-checker` 白名单校验
+- [x] `README.md`：环境要求、构建/调试/打包说明、目录结构、**LGPL 合规说明与二进制替换方法**
 
 ---
 
@@ -95,75 +95,75 @@
 
 ### 1.1 窗口与导航
 
-- [ ] 三断点自适应侧边栏（≥1100 展开 200px / 760~1100 折叠 64px + hover 浮出 / <760 抽屉）
-- [ ] 导航项五项（阅读/收藏/浏览/浏览器/设置）+ 选中胶囊高亮 + 底部头像入口；**「音乐」暂缓**，不渲染该页签（将来启用时插在浏览与浏览器之间）
-- [ ] **动态入口默认隐藏**（与 iOS 一致）：导航不渲染、路由不创建、快捷键不占位；设置项 `browse.showFeedEntry` 开启后插入「收藏」之后
-- [ ] **重复点击当前导航项 → 回到该模块起始页**（浏览页回连接源列表）
-- [ ] 页面保活：路由切换用 CSS 隐藏（不卸载），保留滚动位置 / 搜索词 / 选择态
-- [ ] 四条全屏路由（播放器 / 小说 / 漫画 / 纯文本）不随导航销毁；音乐播放页子路由**暂不创建**（PC-801~809 暂缓）
-- [ ] Windows 自绘标题栏（`titleBarStyle:'hidden'` + `titleBarOverlay`）+ 拖拽区；macOS `hiddenInset` 保留交通灯
-- [ ] 底部常驻 mini 播放条容器（跨页面存在，与导航同层）
-- [ ] 窗口 bounds / 最大化 / 侧边栏折叠状态持久化与恢复
+- [x] 三断点自适应侧边栏（≥1100 展开 200px / 760~1100 折叠 64px + hover 浮出 / <760 抽屉）
+- [x] 导航项五项（阅读/收藏/浏览/浏览器/设置）+ 选中胶囊高亮 + 底部头像入口；**「音乐」暂缓**，不渲染该页签（将来启用时插在浏览与浏览器之间）
+- [x] **动态入口默认隐藏**（与 iOS 一致）：导航不渲染、路由不创建、快捷键不占位；设置项 `browse.showFeedEntry` 开启后插入「收藏」之后
+- [x] **重复点击当前导航项 → 回到该模块起始页**（浏览页回连接源列表）
+- [x] 页面保活：路由切换用 CSS 隐藏（不卸载），保留滚动位置 / 搜索词 / 选择态
+- [x] 四条全屏路由（播放器 / 小说 / 漫画 / 纯文本）不随导航销毁；音乐播放页子路由**暂不创建**（PC-801~809 暂缓）
+- [x] Windows 自绘标题栏（`titleBarStyle:'hidden'` + `titleBarOverlay`）+ 拖拽区；macOS `hiddenInset` 保留交通灯
+- [x] 底部常驻 mini 播放条容器（跨页面存在，与导航同层）
+- [x] 窗口 bounds / 最大化 / 侧边栏折叠状态持久化与恢复
 
 ### 1.2 主题与视觉基线
 
-- [ ] 亮/暗/跟随系统三态；`nativeTheme` 变化实时广播（`evt:theme-changed`）
-- [ ] 沉浸场景纯黑背景；窗口 `setBackgroundColor` 同步防白闪
+- [x] 亮/暗/跟随系统三态；`nativeTheme` 变化实时广播（`evt:theme-changed`）
+- [x] 沉浸场景纯黑背景；窗口 `setBackgroundColor` 同步防白闪
 - [ ] 统一描边色与 1pt 宽度（播放条 / 工具栏胶囊 / 多选栏 / 卡片）
-- [ ] 圆角规范（卡片 12 / 按钮 20 / 输入框 8 / 浮条 26）、阴影、按压 0.975、动效 ≤200ms
-- [ ] 细滚动条统一样式；`prefers-reduced-motion` 降级
-- [ ] SVG 图标集（线形、`currentColor`、视觉体量一致、固定槽高对齐）
+- [x] 圆角规范（卡片 12 / 按钮 20 / 输入框 8 / 浮条 26）、阴影、按压 0.975、动效 ≤200ms
+- [x] 细滚动条统一样式；`prefers-reduced-motion` 降级
+- [x] SVG 图标集（线形、`currentColor`、视觉体量一致、固定槽高对齐）
 
 ### 1.3 键鼠交互与快捷键（PC-003）
 
-- [ ] 快捷键表集中定义（`src/shared/shortcuts.ts`）：`CmdOrCtrl` 映射、上下文分区（全局/浏览/播放/音乐（暂缓）/小说/漫画/浏览器），按「上下文 → 按键」两级查找，先上下文后全局回落（`Ctrl+R` 浏览=刷新、音乐页=单曲循环，`Delete` 同理解释）；导航切换 `Ctrl+1..5`（开启动态入口后 1..6）
-- [ ] 渲染层键盘分发器（按焦点上下文选表，`event.preventDefault` 精细控制）
-- [ ] `before-input-event` 拦截应用内会误关窗的键（`Ctrl+W`/`Alt+F4` 等交给业务）
-- [ ] `globalShortcut` 仅注册真正全局项（媒体键尽力而为，失败不报错）
-- [ ] 快捷键速查面板（`F1` / `?`）+ 设置内可查看
+- [x] 快捷键表集中定义（`src/shared/shortcuts.ts`）：`CmdOrCtrl` 映射、上下文分区（全局/浏览/播放/音乐（暂缓）/小说/漫画/浏览器），按「上下文 → 按键」两级查找，先上下文后全局回落（`Ctrl+R` 浏览=刷新、音乐页=单曲循环，`Delete` 同理解释）；导航切换 `Ctrl+1..5`（开启动态入口后 1..6）
+- [x] 渲染层键盘分发器（按焦点上下文选表，`event.preventDefault` 精细控制）
+- [x] `before-input-event` 拦截应用内会误关窗的键（`Ctrl+W`/`Alt+F4` 等交给业务）
+- [x] `globalShortcut` 仅注册真正全局项（媒体键尽力而为，失败不报错）
+- [x] 快捷键速查面板（`F1` / `?`）+ 设置内可查看
 - [ ] 全键盘可操作：Tab 焦点环（`:focus-visible`）、方向键网格/列表移动、`Enter` 打开、`Delete` 删除、`F2` 重命名
-- [ ] 右键上下文菜单组件（鼠标位置定位、越界上翻、圆角 + 弹出动画）
+- [x] 右键上下文菜单组件（鼠标位置定位、越界上翻、圆角 + 弹出动画）
 - [ ] 系统字体缩放 ≥125% 不破版验证
 
 ### 1.4 本地存储与凭据（PC-002）
 
-- [ ] SQLite 初始化 + `PRAGMA user_version` 版本化迁移器（`v1_initial` 建全部表）
-- [ ] 表结构：`connection` / `credential` / `favorite` / `readingProgress` / `novelIndex` / `mediaProbe` / `bookmark` / `browserHistory` / `browserShortcut` / `downloadTask` / `feedItem`
-- [ ] 索引与唯一约束按 §5.3 落地；外键级联（删连接源 → 收藏/进度/凭据级联清理）
-- [ ] `settings.json` 原子写入（临时文件 + rename）+ 内存缓存 + 变更广播
-- [ ] **偏好键名与 iOS 对齐**（§5.4 全表），便于配置互导
-- [ ] `safeStorage` 凭据存取封装（`credential` 表密文）；不可用平台降级提示
-- [ ] 数据库每日自动备份到 `backup/`，保留最近 7 份
-- [ ] 配置导出/导入（JSON 快照，**不含明文密码**；按挂载点 upsert，返回「新增 N / 更新 N」）
+- [x] SQLite 初始化 + `PRAGMA user_version` 版本化迁移器（`v1_initial` 建全部表）
+- [x] 表结构：`connection` / `credential` / `favorite` / `readingProgress` / `novelIndex` / `mediaProbe` / `bookmark` / `browserHistory` / `browserShortcut` / `downloadTask` / `feedItem`
+- [x] 索引与唯一约束按 §5.3 落地；外键级联（删连接源 → 收藏/进度/凭据级联清理）
+- [x] `settings.json` 原子写入（临时文件 + rename）+ 内存缓存 + 变更广播
+- [x] **偏好键名与 iOS 对齐**（§5.4 全表），便于配置互导
+- [x] `safeStorage` 凭据存取封装（`credential` 表密文）；不可用平台降级提示
+- [x] 数据库每日自动备份到 `backup/`，保留最近 7 份
+- [x] 配置导出/导入（JSON 快照，**不含明文密码**；按挂载点 upsert，返回「新增 N / 更新 N」）
 
 ### 1.5 日志、崩溃与诊断（PC-707）
 
-- [ ] 日志分模块 tag：`app / lifecycle / network-route / stream / player / player-remux / novel-index / comic-reader / browser`
-- [ ] 新构建首启归档旧日志；单文件超限截断
-- [ ] 渲染进程错误经 IPC 上报（`window.onerror` + `unhandledrejection`）落同一日志体系
-- [ ] ffmpeg/mpv `stderr` 环形缓冲（尾部 200 行），失败快照随错误一并落盘
+- [x] 日志分模块 tag：`app / lifecycle / network-route / stream / player / player-remux / novel-index / comic-reader / browser`
+- [x] 新构建首启归档旧日志；单文件超限截断
+- [x] 渲染进程错误经 IPC 上报（`window.onerror` + `unhandledrejection`）落同一日志体系
+- [x] ffmpeg/mpv `stderr` 环形缓冲（尾部 200 行），失败快照随错误一并落盘
 - [ ] 关键链路埋点：探测耗时、层选择、起播耗时、地址锁定、代理健康、网络路径变化
-- [ ] 设置 → 关于：日志查看 / 导出 / 清空 / 打开日志文件夹
+- [x] 设置 → 关于：日志查看 / 导出 / 清空 / 打开日志文件夹
 
 ---
 
 ## 2. 存储适配器层（PC-101 / PC-708）
 
-- [ ] `StorageAdapter` 接口（§4.4）+ `StoragePath` / `StorageError` / `StorageErrorCode` 全量定义
-- [ ] `LocalAdapter`（`node:fs/promises`，含路径穿越防护）
-- [ ] `WebDAVAdapter`：PROPFIND/GET Range/PUT/MOVE/COPY/DELETE/MKCOL + `fast-xml-parser` 解析 multistatus
-- [ ] **目录列举严格校验**：无合法 `multistatus` 必须报 `InvalidResponse`（记录状态码/Content-Type/响应体前缀），**严禁返回假空目录**
-- [ ] **内外网竞速路由**：内网先发 + 外网延迟 ~700ms 并发兜底，先成者锁定；`testConnection` 清锁重判
-- [ ] **失败自愈**：仅连接类错误（超时/DNS/ECONNREFUSED/断网/5xx/非法响应）回退另一地址，8s 冷却；404/409/鉴权不切换
-- [ ] `readRange` 增量流式（`res.body` 逐块产出）+ 停滞看门狗（15s 无数据才算超时）+ 断点续传 + `AbortSignal`
-- [ ] `SMBAdapter`（`smb2`）：连接/列举/stat/Range 分块读 256KB/EOF；访客与域账号
-- [ ] 自签证书信任（按连接源粒度 `rejectUnauthorized`）；连接测试区分「内网可达/外网可达」
-- [ ] **连接状态持久化缓存**：浏览页卡片与设置页列表同源驱动，一处刷新两处同步；仅手动测试或重启重判
-- [ ] 凭据持久保存（不因会话过期清空），仅删除连接源时清除
-- [ ] 适配器工厂 + FTP/SFTP/NFS 预留（抛「暂不支持」）
-- [ ] 休眠唤醒（`powerMonitor.resume`）/ 网络切换后清锁重建代理；窗口 `focus` 探活
-- [ ] 连接源管理 UI：新增/编辑/删除/启用禁用/测试（绿点红点 + 内外网提示 + 内网地址字段）
-- [ ] 单测：路由竞速选路、错误分类、断点续传状态机（mock 适配器）
+- [x] `StorageAdapter` 接口（§4.4）+ `StoragePath` / `StorageError` / `StorageErrorCode` 全量定义
+- [x] `LocalAdapter`（`node:fs/promises`，含路径穿越防护）
+- [x] `WebDAVAdapter`：PROPFIND/GET Range/PUT/MOVE/COPY/DELETE/MKCOL + `fast-xml-parser` 解析 multistatus
+- [x] **目录列举严格校验**：无合法 `multistatus` 必须报 `InvalidResponse`（记录状态码/Content-Type/响应体前缀），**严禁返回假空目录**
+- [x] **内外网竞速路由**：内网先发 + 外网延迟 ~700ms 并发兜底，先成者锁定；`testConnection` 清锁重判
+- [x] **失败自愈**：仅连接类错误（超时/DNS/ECONNREFUSED/断网/5xx/非法响应）回退另一地址，8s 冷却；404/409/鉴权不切换
+- [x] `readRange` 增量流式（`res.body` 逐块产出）+ 停滞看门狗（15s 无数据才算超时）+ 断点续传 + `AbortSignal`
+- [x] `SMBAdapter`（`smb2`）：连接/列举/stat/Range 分块读 256KB/EOF；访客与域账号
+- [x] 自签证书信任（按连接源粒度 `rejectUnauthorized`）；连接测试区分「内网可达/外网可达」
+- [x] **连接状态持久化缓存**：浏览页卡片与设置页列表同源驱动，一处刷新两处同步；仅手动测试或重启重判
+- [x] 凭据持久保存（不因会话过期清空），仅删除连接源时清除
+- [x] 适配器工厂 + FTP/SFTP/NFS 预留（抛「暂不支持」）
+- [x] 休眠唤醒（`powerMonitor.resume`）/ 网络切换后清锁重建代理；窗口 `focus` 探活
+- [x] 连接源管理 UI：新增/编辑/删除/启用禁用/测试（绿点红点 + 内外网提示 + 内网地址字段）
+- [x] 单测：路由竞速选路、错误分类、断点续传状态机（mock 适配器）
 
 ---
 
@@ -172,62 +172,62 @@
 ### 3.1 文件浏览（PC-102）
 
 - [ ] 网格/列表视图切换 + 偏好持久化；虚拟滚动（万级条目 60fps）
-- [ ] 排序（名称/大小/修改时间 × 升降序）+ **每目录独立记忆**（500 条 LRU，无记录回落全局）
-- [ ] 顶部显示当前目录名（根目录显示连接名）；返回按钮 / `Alt+←` / `Backspace` / 鼠标侧键
-- [ ] 搜索框：仅滚动在顶部时显示，滚动超过框高带动画隐藏（**迟滞判定防抖动，中间死区**）、无上下分割线
-- [ ] **搜索框常驻视图树**（收起只改高度/透明度/命中，不卸载）→ 不得出现「点两次才出输入法」「点完高度变小」；聚焦期间跳过隐藏判定；整条胶囊可点击聚焦
-- [ ] 刷新（`F5`/`Ctrl+R`）+ 进度指示；**刷新失败保留旧缓存不清空**
-- [ ] 四态（加载/空目录/搜索无结果/错误）
-- [ ] 目录缓存 stale-while-revalidate（先出缓存后刷新）；刷新失败不删缓存
-- [ ] 封面：MP4 `covr` 直取 + ffmpeg 首帧抽图 → WebP 缓存；`app://cover/<hash>` 协议
-- [ ] 封面加载：占位先行 / 失败占位 / 内存+磁盘双缓存 / in-flight 去重 / 并发 6 / 失败 30s 冷却；**绝不阻塞点击进入**
+- [x] 排序（名称/大小/修改时间 × 升降序）+ **每目录独立记忆**（500 条 LRU，无记录回落全局）
+- [x] 顶部显示当前目录名（根目录显示连接名）；返回按钮 / `Alt+←` / `Backspace` / 鼠标侧键
+- [x] 搜索框：仅滚动在顶部时显示，滚动超过框高带动画隐藏（**迟滞判定防抖动，中间死区**）、无上下分割线
+- [x] **搜索框常驻视图树**（收起只改高度/透明度/命中，不卸载）→ 不得出现「点两次才出输入法」「点完高度变小」；聚焦期间跳过隐藏判定；整条胶囊可点击聚焦
+- [x] 刷新（`F5`/`Ctrl+R`）+ 进度指示；**刷新失败保留旧缓存不清空**
+- [x] 四态（加载/空目录/搜索无结果/错误）
+- [x] 目录缓存 stale-while-revalidate（先出缓存后刷新）；刷新失败不删缓存
+- [x] 封面：MP4 `covr` 直取 + ffmpeg 首帧抽图 → WebP 缓存；`app://cover/<hash>` 协议
+- [x] 封面加载：占位先行 / 失败占位 / 内存+磁盘双缓存 / in-flight 去重 / 并发 6 / 失败 30s 冷却；**绝不阻塞点击进入**
 - [ ] 状态指示：环形进度（网格角标 / 列表行尾）、正在播放（主色加粗 + 三竖条动画）、优先级「播放 > 进度 > 无」
-- [ ] **多选态下进度环 / 播放动画仍可见**（与勾选并列）
+- [x] **多选态下进度环 / 播放动画仍可见**（与勾选并列）
 - [ ] 文件名行数 1~5（默认 3）**六处全部生效**（浏览/收藏/阅读 × 网格/列表）且即时生效
 - [ ] 列表行高较紧凑 +1/4、**行间无分割线**、视频时长在标题下方、不显示修改时间、**目录不显示子项数**
-- [ ] 网格卡片标题居中；类型/目录图标去白底放大
-- [ ] hover 高亮；选中态「浮起抬升」（内缩圆角 + 轻放大 + 软阴影 + 1pt 描边，填充 ≤8%，不贴边直角）
-- [ ] 单击选中 / 双击打开（设置可改单击打开）
-- [ ] 多选：`Ctrl+单击` / `Shift+单击` / `Ctrl+A` / 框选（矩形命中测试）；底部操作栏不越界、不被播放条遮挡
-- [ ] 右键菜单：**「多选」置首位**；打开方式/以小说·漫画打开/纯文本/属性/收藏/重命名/移动/复制/下载/定位原路径/删除
-- [ ] 不支持预览的文件双击 → 菜单含「以纯文本查看」；纯图片 → 独立图片预览
-- [ ] 目录加载失败的错误提示含具体原因（状态码/错误码）与重试
+- [x] 网格卡片标题居中；类型/目录图标去白底放大
+- [x] hover 高亮；选中态「浮起抬升」（内缩圆角 + 轻放大 + 软阴影 + 1pt 描边，填充 ≤8%，不贴边直角）
+- [x] 单击选中 / 双击打开（设置可改单击打开）
+- [x] 多选：`Ctrl+单击` / `Shift+单击` / `Ctrl+A` / 框选（矩形命中测试）；底部操作栏不越界、不被播放条遮挡
+- [x] 右键菜单：**「多选」置首位**；打开方式/以小说·漫画打开/纯文本/属性/收藏/重命名/移动/复制/下载/定位原路径/删除
+- [x] 不支持预览的文件双击 → 菜单含「以纯文本查看」；纯图片 → 独立图片预览
+- [x] 目录加载失败的错误提示含具体原因（状态码/错误码）与重试
 - [ ] **目录层类型预判**：列目录即显示「漫画 / 小说 / 图集」徽标并缓存判定结果（不逐个探测、不抖动），与右键默认打开方式一致
-- [ ] **行内快速删除 + 撤销**（左滑的桌面等价）：列表行 hover/选中露出「删除」按钮，**必须点击才执行**（不做拖出阈值直删）；5s 撤销 toast，撤销保留原 `id` 回插（唯一约束冲突则丢弃回插）；阅读记录行同款；仅列表视图
+- [x] **行内快速删除 + 撤销**（左滑的桌面等价）：列表行 hover/选中露出「删除」按钮，**必须点击才执行**（不做拖出阈值直删）；5s 撤销 toast，撤销保留原 `id` 回插（唯一约束冲突则丢弃回插）；阅读记录行同款；仅列表视图
 - [ ] **点空白收起 + 返回隔离**：行内展开态点内容区空白 / `Esc` 收起（滚动容器外层捕获层，不吞行内点击）；展开期间 `Alt+←`/侧键/`Backspace`/工具栏返回全部失效并提示，收起后延迟 200ms 恢复；同一时刻只允许一行展开
-- [ ] **末尾安全留白**：滚动容器本体底部追加 `bottomChromeHeight + 12px` 透明占位（浏览/收藏/阅读/音乐/设置/连接源列表），overlay（多选栏/传输横幅/撤销 toast）不加，避免双重留白
+- [x] **末尾安全留白**：滚动容器本体底部追加 `bottomChromeHeight + 12px` 透明占位（浏览/收藏/阅读/音乐/设置/连接源列表），overlay（多选栏/传输横幅/撤销 toast）不加，避免双重留白
 
 ### 3.2 文件操作（PC-103 ~ PC-105）
 
-- [ ] 上传：文件对话框 + **拖拽进窗口**（`webUtils.getPathForFile`）+ 多文件队列 + 字节级进度 + 取消
-- [ ] 下载：到默认下载目录 / 另存为 + 完成提示 + 「在资源管理器/访达中显示」
-- [ ] txt 在线编辑保存回源（沿用原编码，不可表示回退 UTF-8）
-- [ ] 移动/复制/重命名/新建文件夹（同源）
-- [ ] **跨源移动复制**：流式中转（`pipeline`，目录递归，不落大临时文件）+ 进度 + 取消
-- [ ] 目标目录选择器（可切连接源、可新建文件夹）
-- [ ] 拖拽移动（按住 `Ctrl`/`Option` 复制）
-- [ ] 成功后**本地列表即时更新**（不等网络刷新）+ 同步目录缓存
+- [x] 上传：文件对话框 + **拖拽进窗口**（`webUtils.getPathForFile`）+ 多文件队列 + 字节级进度 + 取消
+- [x] 下载：到默认下载目录 / 另存为 + 完成提示 + 「在资源管理器/访达中显示」
+- [x] txt 在线编辑保存回源（沿用原编码，不可表示回退 UTF-8）
+- [x] 移动/复制/重命名/新建文件夹（同源）
+- [x] **跨源移动复制**：流式中转（`pipeline`，目录递归，不落大临时文件）+ 进度 + 取消
+- [x] 目标目录选择器（可切连接源、可新建文件夹）
+- [x] 拖拽移动（按住 `Ctrl`/`Option` 复制）
+- [x] 成功后**本地列表即时更新**（不等网络刷新）+ 同步目录缓存
 - [ ] 大文件分片 / 断点续传（P1）
 
 ### 3.3 回收站与收藏（PC-106 / PC-107）
 
-- [ ] 删除入回收站：`.trash` 目录 + `<name>.meta.json`（原路径 + 删除时间）
-- [ ] 远端不支持时降级为真实删除二次确认（说明降级原因与具体错误）
-- [ ] 回收站页：列表 / 还原（冲突追加序号）/ 彻底删除 / 清空 / 自动清理（保留天数可配，进页面静默清理）
+- [x] 删除入回收站：`.trash` 目录 + `<name>.meta.json`（原路径 + 删除时间）
+- [x] 远端不支持时降级为真实删除二次确认（说明降级原因与具体错误）
+- [x] 回收站页：列表 / 还原（冲突追加序号）/ 彻底删除 / 清空 / 自动清理（保留天数可配，进页面静默清理）
 - [ ] 占用处理：先停会话等注销（≤1s）→ 瞬时错误退避重试 2 次（0.6s/1.2s）→ **失败提示携带具体原因 + 重试建议**
-- [ ] 删除/移动成功后同步删除或更新阅读记录
-- [ ] 收藏标记/取消 + 收藏页（网格/列表）+ 与浏览页星标**双向实时同步**（`evt:favorites-changed`）
+- [x] 删除/移动成功后同步删除或更新阅读记录
+- [x] 收藏标记/取消 + 收藏页（网格/列表）+ 与浏览页星标**双向实时同步**（`evt:favorites-changed`）
 - [ ] 收藏条目点击 → 对应播放器/阅读器；文件夹 → 浏览页并定位
 
 ### 3.4 纯文本 / 图片 / 属性 / 定位（PC-108 ~ PC-110）
 
-- [ ] 纯文本查看器：编码检测（BOM + chardet）+ **512KB 分块懒加载** + 选中复制 + `Ctrl+F` + 字号调节
-- [ ] 内容不与标题栏重叠；**不计入阅读记录、不建索引**
-- [ ] 文本编辑器：编辑并保存回源
-- [ ] 图片预览：左右切换（键盘/滚轮/浮动按钮/左右分区点击）、`Ctrl+滚轮` 缩放、双击适应/原尺寸、旋转、拖拽平移、复制图片、另存为
-- [ ] 图片**仅加载当前 + 相邻页**，离开即 `abort()`，取消不误报失败
-- [ ] 属性面板：标题/连接源/完整路径/类型/现场 stat/阅读进度 + 复制路径
-- [ ] 定位到原路径：切模块 → 重建导航栈 → 滚动居中 → **呼吸灯 10s 后淡出**；被搜索过滤先清空；目录未加载时分阶段重试；可重复触发
+- [x] 纯文本查看器：编码检测（BOM + chardet）+ **512KB 分块懒加载** + 选中复制 + `Ctrl+F` + 字号调节
+- [x] 内容不与标题栏重叠；**不计入阅读记录、不建索引**
+- [x] 文本编辑器：编辑并保存回源
+- [x] 图片预览：左右切换（键盘/滚轮/浮动按钮/左右分区点击）、`Ctrl+滚轮` 缩放、双击适应/原尺寸、旋转、拖拽平移、复制图片、另存为
+- [x] 图片**仅加载当前 + 相邻页**，离开即 `abort()`，取消不误报失败
+- [x] 属性面板：标题/连接源/完整路径/类型/现场 stat/阅读进度 + 复制路径
+- [x] 定位到原路径：切模块 → 重建导航栈 → 滚动居中 → **呼吸灯 10s 后淡出**；被搜索过滤先清空；目录未加载时分阶段重试；可重复触发
 
 ---
 
@@ -235,87 +235,87 @@
 
 ### 4.1 探测与层路由
 
-- [ ] `PlayerService` 状态机（idle→probing→starting→playing→paused→ended→error）+ 单飞（同时只有一个活动会话）
-- [ ] `ffprobe` 探测（容器/编码/profile/level/音轨/字幕/时长）→ `mediaProbe` 表缓存（键含文件指纹，二次播放免探测）
-- [ ] codec 字符串构造（`avc1.64001F` / `hvc1.1.6.L93.B0` / `mp4a.40.2`）+ `MediaSource.isTypeSupported` 预判
-- [ ] `EngineRouter`：容器表 → 选 A/B/C；用户「解码偏好」可覆盖；**失败自动降级并提示**
-- [ ] Tier A：`<video src=loopback>` 直连；`playbackRate` 倍速、`volume`、`currentTime`
+- [x] `PlayerService` 状态机（idle→probing→starting→playing→paused→ended→error）+ 单飞（同时只有一个活动会话）
+- [x] `ffprobe` 探测（容器/编码/profile/level/音轨/字幕/时长）→ `mediaProbe` 表缓存（键含文件指纹，二次播放免探测）
+- [x] codec 字符串构造（`avc1.64001F` / `hvc1.1.6.L93.B0` / `mp4a.40.2`）+ `MediaSource.isTypeSupported` 预判
+- [x] `EngineRouter`：容器表 → 选 A/B/C；用户「解码偏好」可覆盖；**失败自动降级并提示**
+- [x] Tier A：`<video src=loopback>` 直连；`playbackRate` 倍速、`volume`、`currentTime`
 - [ ] Tier B：ffmpeg 重封装管线（`-c:v copy` + 音频 AAC）+ MessagePort 分片 + 背压信用窗口 + `SourceBuffer.remove` 回收
-- [ ] Tier B seek：`-ss t-2` 重启 → 重建 SourceBuffer → `currentTime=t` 校正；连续拖动 200ms 防抖合并
-- [ ] Tier C：mpv 无边框窗口 + `--input-ipc-server` + 窗口跟随（≤4px）+ 透明控制窗（`setIgnoreMouseEvents` 穿透）
-- [ ] **会话终止彻底**：`kill` 子进程 + `AbortController` 掐请求 + `URL.revokeObjectURL` + `video.src=''`；`before-quit` 统一清理
-- [ ] 起播失败 → 明确错误（含层选择快照 + stderr 尾部）+「用系统播放器打开」出口
-- [ ] 字幕：内嵌轨 `-map 0:s:N` 提取 → 缓存；外挂自动匹配（精确同名优先 + `name.zh.srt` 约定）+ 手动加载 + **拖拽字幕进窗口**
+- [x] Tier B seek：`-ss t-2` 重启 → 重建 SourceBuffer → `currentTime=t` 校正；连续拖动 200ms 防抖合并
+- [x] Tier C：mpv 无边框窗口 + `--input-ipc-server` + 窗口跟随（≤4px）+ 透明控制窗（`setIgnoreMouseEvents` 穿透）
+- [x] **会话终止彻底**：`kill` 子进程 + `AbortController` 掐请求 + `URL.revokeObjectURL` + `video.src=''`；`before-quit` 统一清理
+- [x] 起播失败 → 明确错误（含层选择快照 + stderr 尾部）+「用系统播放器打开」出口
+- [x] 字幕：内嵌轨 `-map 0:s:N` 提取 → 缓存；外挂自动匹配（精确同名优先 + `name.zh.srt` 约定）+ 手动加载 + **拖拽字幕进窗口**
 - [ ] 字幕渲染：SRT 自解析；ASS/SSA 用 JASSUB；字号/延迟/位置可调
-- [ ] **内嵌字幕字体供给（PC-710）**：`SubtitleFontRegistry` 汇聚「用户字体目录 → `resources/fonts/` → 系统中文字体」到**只含字体的独立目录**（符号链接优先、失败回退复制、按文件名 diff 清理）→ 交给 JASSUB `fonts` 选项；**严禁指向整包目录**（libass 会整目录读入内存）；系统字体兜底只取 1 个且限体积
-- [ ] **字体按族名注册**：同一批字体用 `FontFace` 注册到渲染层（等价 CoreText 进程级注册），参与族名匹配与字形覆盖兜底
-- [ ] **内嵌字幕编码**：`player.embeddedSubtitleEncoding`（auto/utf-8/gbk/big5/utf-16le）在提取阶段转 UTF-8；GBK 内嵌 SRT 不乱码；缺字体提示一次且不阻塞播放
-- [ ] 音轨切换：Tier A 请求切轨 → **自动升级 Tier B 并保持 `currentTime`**，显示加载指示、不回 0 秒
+- [x] **内嵌字幕字体供给（PC-710）**：`SubtitleFontRegistry` 汇聚「用户字体目录 → `resources/fonts/` → 系统中文字体」到**只含字体的独立目录**（符号链接优先、失败回退复制、按文件名 diff 清理）→ 交给 JASSUB `fonts` 选项；**严禁指向整包目录**（libass 会整目录读入内存）；系统字体兜底只取 1 个且限体积
+- [x] **字体按族名注册**：同一批字体用 `FontFace` 注册到渲染层（等价 CoreText 进程级注册），参与族名匹配与字形覆盖兜底
+- [x] **内嵌字幕编码**：`player.embeddedSubtitleEncoding`（auto/utf-8/gbk/big5/utf-16le）在提取阶段转 UTF-8；GBK 内嵌 SRT 不乱码；缺字体提示一次且不阻塞播放
+- [x] 音轨切换：Tier A 请求切轨 → **自动升级 Tier B 并保持 `currentTime`**，显示加载指示、不回 0 秒
 - [ ] 音频增益、声道映射；≤1 轨置灰
-- [ ] 纯音频模式（B 层 `-vn` / C 层 `--no-video`），切后仍可访问窗口与全屏控制
-- [ ] 截图当前帧（A/B `canvas.drawImage`；C `screenshot-to-file`）（P2）
+- [x] 纯音频模式（B 层 `-vn` / C 层 `--no-video`），切后仍可访问窗口与全屏控制
+- [x] 截图当前帧（A/B `canvas.drawImage`；C `screenshot-to-file`）（P2）
 
 ### 4.2 边下边播缓存
 
-- [ ] 回环代理：`node:http` + Range/206 + GET/HEAD，只绑 `127.0.0.1` 临时端口
-- [ ] **安全**：随机 token 路径 + `Host` 校验 + 会话白名单 + 拒绝路径穿越/绝对路径
-- [ ] `CachedRangeReader`：分片装配 / in-flight 去重 / 预取（并发 4）/ 取消
-- [ ] `SegmentCache`：1MB 分片 + 磁盘 LRU + 总上限 + 单文件 ≤ T/4 + **缓存键含文件指纹**
-- [ ] 弱网：增量流式 + 停滞看门狗（收到数据即重置 15s）+ 断点续传（**不整块作废**）+ 零进展才退避
-- [ ] Tier B 侧前向缓冲参数按「预读窗口」设置换算；`-analyzeduration`/`-probesize` 适度放大
-- [ ] **精准续播**：A 层代理按 t 对齐前缀，B 层 `-ss=t` 起播，C 层 `--start=t`；**禁止先 0 后 seek**
-- [ ] 代理自愈：探活（`net.connect`）失败即重建换端口；`ECONNREFUSED` 换端口重试一次再降级
-- [ ] 缓存查看与清理（设置页联动）
+- [x] 回环代理：`node:http` + Range/206 + GET/HEAD，只绑 `127.0.0.1` 临时端口
+- [x] **安全**：随机 token 路径 + `Host` 校验 + 会话白名单 + 拒绝路径穿越/绝对路径
+- [x] `CachedRangeReader`：分片装配 / in-flight 去重 / 预取（并发 4）/ 取消
+- [x] `SegmentCache`：1MB 分片 + 磁盘 LRU + 总上限 + 单文件 ≤ T/4 + **缓存键含文件指纹**
+- [x] 弱网：增量流式 + 停滞看门狗（收到数据即重置 15s）+ 断点续传（**不整块作废**）+ 零进展才退避
+- [x] Tier B 侧前向缓冲参数按「预读窗口」设置换算；`-analyzeduration`/`-probesize` 适度放大
+- [x] **精准续播**：A 层代理按 t 对齐前缀，B 层 `-ss=t` 起播，C 层 `--start=t`；**禁止先 0 后 seek**
+- [x] 代理自愈：探活（`net.connect`）失败即重建换端口；`ECONNREFUSED` 换端口重试一次再降级
+- [x] 缓存查看与清理（设置页联动）
 
 ### 4.3 播放 UI 与键鼠控制
 
-- [ ] 控制层 3s 自动隐藏 + **鼠标移动立即显示**（不防抖）
-- [ ] 点击画面播放/暂停；双击全屏；滚轮音量；`←/→` 步长可配（默认 10s）；`Shift+←/→` 5s；长按 `→` / 按住右键 2x
-- [ ] 拖动进度条定位；**点击进度条立即跳转**，未缓冲时进度条停在目标位置 + 加载指示（不回退、不显示暂停）
-- [ ] 中央数值反馈胶囊（时间 / % / 倍速 / ±秒），0.8s 隐去
-- [ ] 亮度：窗口内蒙层（CSS 叠层），与小说/漫画共用偏好档位
-- [ ] 界面锁定：屏蔽交互 + 中央锁图标自动消失 + 点击画面再显示 + 点击锁解锁
-- [ ] 缓冲恢复不残留菊花（`playing` 事件必须切回播放中）
-- [ ] 起播时中央开始按钮与加载圈**不重叠**；暂停/播放图标方向正确
-- [ ] 竖屏/异形分辨率正确适配（`object-fit: contain`）
-- [ ] 退出按钮**直接退出**播放器；单独「进入 mini」按钮（`Esc` 全屏退出，`Ctrl+M` 进 mini）
-- [ ] 播放完成后再点播放**从头重播**（含从「正在阅读」进入）
+- [x] 控制层 3s 自动隐藏 + **鼠标移动立即显示**（不防抖）
+- [x] 点击画面播放/暂停；双击全屏；滚轮音量；`←/→` 步长可配（默认 10s）；`Shift+←/→` 5s；长按 `→` / 按住右键 2x
+- [x] 拖动进度条定位；**点击进度条立即跳转**，未缓冲时进度条停在目标位置 + 加载指示（不回退、不显示暂停）
+- [x] 中央数值反馈胶囊（时间 / % / 倍速 / ±秒），0.8s 隐去
+- [x] 亮度：窗口内蒙层（CSS 叠层），与小说/漫画共用偏好档位
+- [x] 界面锁定：屏蔽交互 + 中央锁图标自动消失 + 点击画面再显示 + 点击锁解锁
+- [x] 缓冲恢复不残留菊花（`playing` 事件必须切回播放中）
+- [x] 起播时中央开始按钮与加载圈**不重叠**；暂停/播放图标方向正确
+- [x] 竖屏/异形分辨率正确适配（`object-fit: contain`）
+- [x] 退出按钮**直接退出**播放器；单独「进入 mini」按钮（`Esc` 全屏退出，`Ctrl+M` 进 mini）
+- [x] 播放完成后再点播放**从头重播**（含从「正在阅读」进入）
 
 ### 4.4 mini 播放条与悬浮小窗（PC-603）
 
-- [ ] mini 条：跨页面常驻、实时画面/封面、深浅色细边框、音频无封面占位**不透明**
-- [ ] **同一 `<video>` 元素 + Portal 换容器**：展开/收起不重载、`currentTime` 连续（<0.3s）、`readyState` 不回落
-- [ ] 点击 mini 展开回全屏；可关闭；从浏览页点同一文件 → 切回全屏（播完则重播）
-- [ ] 悬浮小窗：**主窗口自身变形**（记录 bounds → `setBounds` + `setAlwaysOnTop('screen-saver')` + 迷你 UI），退出恢复
-- [ ] 变形过程不掉缓冲、不回零；mini bounds 独立记忆
-- [ ] 设置「最小化自动进迷你悬浮窗」（默认关）**运行期修改立即生效**（挂/摘 `minimize` 监听）
+- [x] mini 条：跨页面常驻、实时画面/封面、深浅色细边框、音频无封面占位**不透明**
+- [x] **同一 `<video>` 元素 + Portal 换容器**：展开/收起不重载、`currentTime` 连续（<0.3s）、`readyState` 不回落
+- [x] 点击 mini 展开回全屏；可关闭；从浏览页点同一文件 → 切回全屏（播完则重播）
+- [x] 悬浮小窗：**主窗口自身变形**（记录 bounds → `setBounds` + `setAlwaysOnTop('screen-saver')` + 迷你 UI），退出恢复
+- [x] 变形过程不掉缓冲、不回零；mini bounds 独立记忆
+- [x] 设置「最小化自动进迷你悬浮窗」（默认关）**运行期修改立即生效**（挂/摘 `minimize` 监听）
 - [ ] 独立置顶窗（P2 劣化路径）：同 URL + `currentTime` 对齐 ≤300ms，UI 明确标注
 
 ### 4.5 系统媒体集成（PC-602）
 
-- [ ] `navigator.mediaSession.metadata`（标题/作者/封面 artwork）+ `setPositionState`
-- [ ] `setActionHandler`：play/pause/previoustrack/nexttrack/seekbackward/seekforward/seekto
+- [x] `navigator.mediaSession.metadata`（标题/作者/封面 artwork）+ `setPositionState`
+- [x] `setActionHandler`：play/pause/previoustrack/nexttrack/seekbackward/seekforward/seekto
 - [ ] 媒体键有效性验证（Win SMTC + mac Now Playing 各一台）
-- [ ] Tier C 播放时元数据与媒体键仍有效（渲染层占位元素维持会话）
+- [x] Tier C 播放时元数据与媒体键仍有效（渲染层占位元素维持会话）
 - [ ] 音频播放时最小化/托盘常驻继续播放
 
 ### 4.6 连续播放推荐（PC-204）
 
-- [ ] 播完按该目录排序偏好查找下一个同类型
-- [ ] 底部「下一个：xxx」提示条，**不自动播、无倒计时**，点击才播；可取消；切换/重播自动撤销
+- [x] 播完按该目录排序偏好查找下一个同类型
+- [x] 底部「下一个：xxx」提示条，**不自动播、无倒计时**，点击才播；可取消；切换/重播自动撤销
 
 ### 4.7 播放状态机自愈与 seek（v2.1，PC-709）
 
-- [ ] **未缓冲 seek 先停帧**：目标超出已缓冲区间 → 先 `pause()` + 置 `buffering`（与进度条吸附同帧）→ 再 seek；到目标后 `play()` 恢复（不是只设 rate）
-- [ ] **抑制主动暂停回报的 paused**（`pendingResumeAfterSeek`），否则菊花消失、进度条回弹到旧位置；用户手动 play/pause、切引擎、关播放都作废本次等待
-- [ ] **8s seek 看门狗**：目标久不就绪则解除吸附并恢复播放，不得无限转圈
-- [ ] **后退 seek 到达判定**：不得用 `current >= target - 0.5`（引擎仍回调旧大位置会误判），须等新时间轴位置
-- [ ] **主进程统一上报出口**：记录 `didReachEnd` 后 buffering/paused/ready 一律改报 `ended`；`play()` 与反向 seek 解除锁定
-- [ ] **引擎无关自愈看门狗**：时间推进（间隔 ≤2s、增量 ≤1.5s）而状态仍 loading/buffering → 纠正为 playing 并补齐轨道刷新/倍速/纯音频下发；warn 日志
-- [ ] 状态事件带 `engineKind`，硬解回退软解后旧引擎迟到事件不污染新会话
-- [ ] **播完再播从头**：`ended` 后 `play()` 先归零并复位进度（finished=false）；从「正在阅读」/mini 重进已播完媒体同样从头重播
+- [x] **未缓冲 seek 先停帧**：目标超出已缓冲区间 → 先 `pause()` + 置 `buffering`（与进度条吸附同帧）→ 再 seek；到目标后 `play()` 恢复（不是只设 rate）
+- [x] **抑制主动暂停回报的 paused**（`pendingResumeAfterSeek`），否则菊花消失、进度条回弹到旧位置；用户手动 play/pause、切引擎、关播放都作废本次等待
+- [x] **8s seek 看门狗**：目标久不就绪则解除吸附并恢复播放，不得无限转圈
+- [x] **后退 seek 到达判定**：不得用 `current >= target - 0.5`（引擎仍回调旧大位置会误判），须等新时间轴位置
+- [x] **主进程统一上报出口**：记录 `didReachEnd` 后 buffering/paused/ready 一律改报 `ended`；`play()` 与反向 seek 解除锁定
+- [x] **引擎无关自愈看门狗**：时间推进（间隔 ≤2s、增量 ≤1.5s）而状态仍 loading/buffering → 纠正为 playing 并补齐轨道刷新/倍速/纯音频下发；warn 日志
+- [x] 状态事件带 `engineKind`，硬解回退软解后旧引擎迟到事件不污染新会话
+- [x] **播完再播从头**：`ended` 后 `play()` 先归零并复位进度（finished=false）；从「正在阅读」/mini 重进已播完媒体同样从头重播
 - [ ] **并发许可异常安全 + 硬超时**：封面/抽帧/解压池 `finally` 归还；超时用非结构化竞速（不等待收尾）+ 级联注销会话/杀子进程；目录/封面/播放连接池隔离
-- [ ] **取消标记**阻断排队预取与去重器新建请求（会话注销即置位）
+- [x] **取消标记**阻断排队预取与去重器新建请求（会话注销即置位）
 
 ---
 
@@ -410,46 +410,51 @@
 
 ## 5. 小说阅读（PC-205 / PC-206 / PC-210，M3）
 
-- [ ] txt 字节级行扫描建章索引（主进程流式扫描，记录全局字节偏移）
-- [ ] 分章规则引擎：数据驱动多规则表 + 首字符预筛 + **「选最优规则而非并集」校验**（条数/间隔/章长/重复度）+ 命中 ruleID 入库
-- [ ] **必须正确识别第一章**
-- [ ] 编码检测：BOM + chardet 启发式（UTF-8 / GBK·GB18030 / Big5 / **UTF-16 LE·BE**）+ `TextDecoder` 解码
-- [ ] Range 切块**码元对齐**（UTF-16 偶数边界 / UTF-8 首字节 / GBK 双字节）；旧缓存校验自愈（替换符占比异常则重建）
-- [ ] 索引存库 + 文件指纹校验
-- [ ] epub：Range 读 ZIP（EOCD→中央目录→条目，ZIP64 + deflate）→ container.xml → OPF spine → NAV/NCX
-- [ ] epub 章节 XHTML → `linkedom` 段落流；封面提取缓存
-- [ ] epub **图集判定**（抽样 spine：文本极少 + 插图占比高）→ 提示一键转漫画阅读器
-- [ ] 阅读器：字号/行距/主题（跟随/日间/夜间/护眼）/翻页·滚动/亮度/衬线字体/目录抽屉（当前章高亮）/上下章
-- [ ] 章节 ±1 预加载
-- [ ] 分页：CSS 多列按行切页（不截断行）+ 标题放大加粗 + 插图等比嵌入
-- [ ] 行盒测量：`Range.getClientRects()` + 偏移二分（`偏移↔行↔页`），**emoji/代理对不越界**
-- [ ] 调字号/行距只改 CSS 变量重排 + 结果缓存（**不卡死、CPU 不飙高**）
-- [ ] 滚动模式 = 同一分页结果纵向连续（带页内行映射）
-- [ ] **锚点**：`{章序, 章标题, 段序, 段内偏移, 章内偏移, textAfter, percent, 指纹}`；**一步定位**（禁止两步时序）；兼容 iOS 纯字节偏移
-- [ ] 指纹不匹配 → 提示并重建/归零
-- [ ] 章节解码产物落盘缓存（离线可读）
-- [ ] 滚动不与标题栏重叠；`Esc` 退出；文本可选中复制
-- [ ] 纯 txt 阅读器（PC-210）：默认打开 txt、编码检测、全文滚动懒加载、查找、**不建索引不记进度**
-- [ ] 右键「以小说阅读器打开」可从纯文本切换
+- [x] txt 字节级行扫描建章索引（主进程流式扫描，记录全局字节偏移）
+- [x] 分章规则引擎：数据驱动多规则表 + 首字符预筛 + **「选最优规则而非并集」校验**（条数/间隔/章长/重复度）+ 命中 ruleID 入库
+- [x] **必须正确识别第一章**
+- [x] 编码检测：BOM + chardet 启发式（UTF-8 / GBK·GB18030 / Big5 / **UTF-16 LE·BE**）+ `TextDecoder` 解码
+- [x] Range 切块**码元对齐**（UTF-16 偶数边界 / UTF-8 首字节 / GBK 双字节）；旧缓存校验自愈（替换符占比异常则重建）
+- [x] 索引存库 + 文件指纹校验
+- [x] epub：Range 读 ZIP（EOCD→中央目录→条目，ZIP64 + deflate）→ container.xml → OPF spine → NAV/NCX
+- [x] epub 章节 XHTML → `linkedom` 段落流；封面提取缓存
+- [ ] epub **图集判定**（抽样 spine：文本极少 + 插图占比高）→ 提示一键转漫画阅读器（判定与提示已实现；转交待 §6 漫画阅读器落地）
+- [x] 阅读器：字号/行距/主题（跟随/日间/夜间/护眼）/翻页·滚动/亮度/衬线字体/目录抽屉（当前章高亮）/上下章
+- [x] 章节 ±1 预加载
+- [x] 分页：CSS 多列按行切页（不截断行）+ 标题放大加粗 + 插图等比嵌入
+- [x] 行盒测量：`Range.getClientRects()` + 偏移二分（`偏移↔行↔页`），**emoji/代理对不越界**
+- [x] 调字号/行距只改 CSS 变量重排 + 结果缓存（**不卡死、CPU 不飙高**）
+- [x] 滚动模式 = 同一分页结果纵向连续（带页内行映射）
+- [x] **锚点**：`{章序, 章标题, 段序, 段内偏移, 章内偏移, textAfter, percent, 指纹}`；**一步定位**（禁止两步时序）；兼容 iOS 纯字节偏移
+- [x] 指纹不匹配 → 提示并重建/归零
+- [x] 章节解码产物落盘缓存（离线可读）
+- [x] 滚动不与标题栏重叠；`Esc` 退出；文本可选中复制
+- [x] 纯 txt 阅读器（PC-210）：默认打开 txt、编码检测、全文滚动懒加载、查找、**不建索引不记进度**
+- [x] 右键「以小说阅读器打开」可从纯文本切换
+
+> 实现说明：未引入 `chardet` / `linkedom` / `fflate`——编码检测用 `TextDecoder` + 自写启发式（BOM、UTF-16 零字节模式、汉字命中率、GB18030/Big5 乱码率对比）；epub 用 `node:zlib inflateRawSync` + 自写 ZIP Range 读取；XHTML 用标记扫描替代 DOM 解析。滚动模式实现为连续流式渲染 + 字符比例映射（非分页结果的纵向拼接）。纯文本工具栏另加了「以小说阅读器打开」按钮，与本行右键入口等价。
 
 ---
 
 ## 6. 漫画阅读（PC-207 / PC-208）
 
-- [ ] `RangeZipReader`：EOCD → 中央目录 → 目标条目（ZIP64 + stored/deflate + `fflate.inflateRawSync`）
-- [ ] rar/cbr：libarchive WASM 解析（RAR4/RAR5）；远程源流式落地临时文件 + **下载百分比进度**
-- [ ] 页名自然排序（数字感知）
-- [ ] 阅读模式：单页 / 双页（RTL·LTR 持久化，默认 RTL）/ 条漫
-- [ ] 缩放：`Ctrl+滚轮` 1~4x、双击放大还原、拖拽平移；1x 时让位翻页
-- [ ] 预加载 ±3 页（方向优先，并发 ≤3）；内存 LRU 当前 ±6 页（`ImageBitmap`）
-- [ ] 大图 `createImageBitmap(blob,{resizeWidth: 屏宽×dpr})` 解码期下采样
-- [ ] **进度恢复**：首次构建即定位到上次页码（不从第一页开始）；条漫恢复页码显示；带指纹
-- [ ] 弱网：点击**先进加载界面**（解析转圈 / 下载进度），不「点了没反应」；重复点击防抖
-- [ ] 控制层：顶栏（关闭/书名/⋯：模式/双页方向/亮度）+ 底部毛玻璃胶囊（上一页/可拖进度轨/页码/目录/下一页，**拖动只改本地值，松手才跳**+ 气泡跟随）+ 快捷 chip（缩略图/下一本/亮度）
-- [ ] 缩略图面板（按需小图 + LRU，不占解压并发）
-- [ ] 识别策略：扩展名 → 内容嗅探（图片≥90% 且自然序列）→ epub 图集判定（**目录层预判并缓存**，列目录即显徽标）→ 手动覆盖 → 目录级「漫画库」
-- [ ] 离线：解压页按「指纹+页名」落盘 + 页名清单；缓存优先秒开、后台补齐
-- [ ] 翻完推荐下一本（无倒计时、不自动打开、可取消）
+- [x] `RangeZipReader`：EOCD → 中央目录 → 目标条目（ZIP64 + stored/deflate + `node:zlib.inflateRawSync`）
+- [x] rar/cbr：系统 libarchive（bsdtar，RAR4/RAR5）解析；远程源流式落地临时文件 + **下载百分比进度**
+- [x] 页名自然排序（数字感知）
+- [x] 阅读模式：单页 / 双页（RTL·LTR 持久化，默认 RTL）/ 条漫
+- [x] 缩放：`Ctrl+滚轮` 1~4x、双击放大还原、拖拽平移；1x 时让位翻页
+- [x] 预加载 ±3 页（方向优先，并发 ≤3）；内存 LRU 当前 ±6 页（`ImageBitmap`）
+- [x] 大图 `createImageBitmap(blob,{resizeWidth: 屏宽×dpr})` 解码期下采样
+- [x] **进度恢复**：首次构建即定位到上次页码（不从第一页开始）；条漫恢复页码显示；带指纹
+- [x] 弱网：点击**先进加载界面**（解析转圈 / 下载进度），不「点了没反应」；重复点击防抖
+- [x] 控制层：顶栏（关闭/书名/⋯：模式/双页方向/亮度）+ 底部毛玻璃胶囊（上一页/可拖进度轨/页码/目录/下一页，**拖动只改本地值，松手才跳**+ 气泡跟随）+ 快捷 chip（缩略图/下一本/亮度）
+- [x] 缩略图面板（按需小图 + LRU，不占解压并发）
+- [x] 识别策略：扩展名 → 内容嗅探（图片≥90% 且自然序列）→ epub 图集判定（**目录层预判并缓存**，列目录即显徽标）→ 手动覆盖 → 目录级「漫画库」
+- [x] 离线：解压页按「指纹+页名」落盘 + 页名清单；缓存优先秒开、后台补齐
+- [x] 翻完推荐下一本（无倒计时、不自动打开、可取消）
+
+> 实现说明：`RangeZipReader` 抽到 `src/main/archive/range-zip-reader.ts`，epub 与漫画共用；deflate 用 `node:zlib.inflateRawSync`（项目未引入 fflate）。RAR/CBR 不引入 UnRAR，改走系统 libarchive（Windows/macOS 自带 `tar`，可用 `MYHUB_TAR_PATH` 覆盖）：`-tf` 列条目、`-xOf` 单条目输出；远程源先流式落地 `cache/comics/.../source.rar` 并广播下载百分比。页缓存按「指纹+页名哈希」落盘（`manifest.json + pages/`），`app://cache/` 离线直出；缩略图走 `nativeImage` 独立限流，写 `cache/thumbnails`。进度复用 `readingProgress` 表、`progressJSON.kind='comic'`。入口：浏览页双击漫画归档直接进阅读器，右键「以漫画阅读器打开」支持 zip/cbz/rar/cbr/epub（含目录级漫画库）；epub 图集在小说阅读器里提示「转到漫画阅读器」。
+
 
 ---
 

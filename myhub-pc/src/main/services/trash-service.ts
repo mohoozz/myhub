@@ -1,0 +1,284 @@
+import { randomBytes } from 'node:crypto'
+import type { DeleteResult, MediaType, TrashEntry } from '@shared/types'
+import { TRASH_DIR_NAME, TRASH_META_SUFFIX } from '@shared/constants'
+import { storageErrorShape, describeFailure } from '../storage/errors'
+import { joinPath, fileNameOf, normalizeVirtualPath, parentPath } from '../storage/path'
+import type { StorageAdapter } from '../storage/types'
+import { withTransientRetry } from '../utils/async'
+import { connections } from './connection-service'
+import { settings } from '../settings/store'
+import { collectBytes, streamOf } from '../utils/bytes'
+import { logger } from '../utils/logger'
+
+const TRASH_DIR = `/${TRASH_DIR_NAME}`
+
+interface TrashMeta {
+  originalPath: string
+  deletedAt: number
+  isDir: boolean
+  mediaType: MediaType
+  size: number
+}
+
+function adapterOf(connId: string): StorageAdapter {
+  return connections.factory.get(connections.requireEnabled(connId))
+}
+
+async function statOrNull(adapter: StorageAdapter, path: string): Promise<boolean> {
+  try {
+    await adapter.stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 重试后的幂等兜底：操作其实已生效但响应丢失时，不应误报失败 */
+async function alreadyMoved(
+  adapter: StorageAdapter,
+  source: string,
+  target: string
+): Promise<boolean> {
+  return !(await statOrNull(adapter, source)) && (await statOrNull(adapter, target))
+}
+
+async function writeMeta(
+  adapter: StorageAdapter,
+  metaPath: string,
+  meta: TrashMeta
+): Promise<void> {
+  const json = JSON.stringify(meta)
+  await adapter.write(metaPath, streamOf(json), Buffer.byteLength(json))
+}
+
+async function readMeta(adapter: StorageAdapter, metaPath: string): Promise<TrashMeta | null> {
+  try {
+    const bytes = await collectBytes(adapter.readRange(metaPath, {}), 256 * 1024)
+    const parsed = JSON.parse(bytes.toString('utf8')) as Partial<TrashMeta>
+    if (!parsed || typeof parsed.originalPath !== 'string') return null
+    return {
+      originalPath: normalizeVirtualPath(parsed.originalPath),
+      deletedAt: Number(parsed.deletedAt) || 0,
+      isDir: parsed.isDir === true,
+      mediaType: (parsed.mediaType as MediaType) ?? 'other',
+      size: Number(parsed.size) || 0
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 目标重名时追加序号（还原 / 跨源中转共用） */
+async function uniqueDest(
+  adapter: StorageAdapter,
+  dir: string,
+  name: string,
+  isDir: boolean
+): Promise<string> {
+  const dot = name.lastIndexOf('.')
+  const stem = !isDir && dot > 0 ? name.slice(0, dot) : name
+  const ext = !isDir && dot > 0 ? name.slice(dot) : ''
+  let candidate = joinPath(dir, name)
+  let index = 2
+  while (await statOrNull(adapter, candidate)) {
+    candidate = joinPath(dir, `${stem} (${index})${ext}`)
+    index += 1
+    if (index > 999) break
+  }
+  return candidate
+}
+
+function displayNameOf(storedName: string): string {
+  const sep = storedName.indexOf('__')
+  return sep >= 0 ? storedName.slice(sep + 2) : storedName
+}
+
+/**
+ * 回收站（PC-106）：挂载点根目录 `.trash` + `<name>.meta.json` 元数据。
+ * 移动失败时不吞错，返回具体原因交由渲染层决定是否降级为彻底删除。
+ */
+class TrashService {
+  async remove(connId: string, paths: string[]): Promise<DeleteResult> {
+    const adapter = adapterOf(connId)
+    const result: DeleteResult = { trashed: [], failed: [] }
+
+    try {
+      await withTransientRetry(() => adapter.mkdir(TRASH_DIR))
+    } catch (error) {
+      const shape = storageErrorShape(error)
+      const message = describeFailure(error)
+      for (const path of paths) {
+        result.failed.push({ path, message, code: shape.code })
+      }
+      logger.warn('storage', `回收站不可用：${shape.message}`)
+      return result
+    }
+
+    for (const rawPath of paths) {
+      const path = normalizeVirtualPath(rawPath)
+      const name = fileNameOf(path)
+      try {
+        const stat = await adapter.stat(path)
+        const id = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}__${name}`
+        const storedPath = joinPath(TRASH_DIR, id)
+        try {
+          await withTransientRetry(() => adapter.move(path, storedPath))
+        } catch (error) {
+          if (!(await alreadyMoved(adapter, path, storedPath))) throw error
+        }
+        const meta: TrashMeta = {
+          originalPath: path,
+          deletedAt: Date.now(),
+          isDir: stat.isDir,
+          mediaType: stat.mediaType,
+          size: stat.size
+        }
+        try {
+          await writeMeta(adapter, `${storedPath}${TRASH_META_SUFFIX}`, meta)
+        } catch (metaError) {
+          // 元数据写入失败：回滚文件位置，避免出现无法还原的孤儿项
+          await withTransientRetry(() => adapter.move(storedPath, path)).catch(() => undefined)
+          throw metaError
+        }
+        result.trashed.push({ id, name, originalPath: path })
+      } catch (error) {
+        const shape = storageErrorShape(error)
+        result.failed.push({ path, message: describeFailure(error), code: shape.code })
+      }
+    }
+
+    if (result.trashed.length > 0) {
+      logger.info('storage', `已移入回收站 ${result.trashed.length} 项（${connId}）`)
+    }
+    return result
+  }
+
+  async permanentRemove(connId: string, paths: string[]): Promise<DeleteResult> {
+    const adapter = adapterOf(connId)
+    const result: DeleteResult = { trashed: [], failed: [] }
+    for (const rawPath of paths) {
+      const path = normalizeVirtualPath(rawPath)
+      try {
+        try {
+          await withTransientRetry(() => adapter.remove(path))
+        } catch (error) {
+          // 已不存在说明上一次删除实际成功
+          if (await statOrNull(adapter, path)) throw error
+        }
+        result.trashed.push({ id: '', name: fileNameOf(path), originalPath: path })
+      } catch (error) {
+        const shape = storageErrorShape(error)
+        result.failed.push({ path, message: describeFailure(error), code: shape.code })
+      }
+    }
+    return result
+  }
+
+  async list(connId: string): Promise<TrashEntry[]> {
+    const adapter = adapterOf(connId)
+    let entries: Awaited<ReturnType<StorageAdapter['list']>>
+    try {
+      entries = await adapter.list(TRASH_DIR)
+    } catch (error) {
+      const shape = storageErrorShape(error)
+      if (shape.code === 'NotFound') return []
+      throw error
+    }
+
+    const items = entries.filter((entry) => !entry.name.endsWith(TRASH_META_SUFFIX))
+    const result: TrashEntry[] = []
+    for (const item of items) {
+      const meta = await readMeta(adapter, joinPath(TRASH_DIR, `${item.name}${TRASH_META_SUFFIX}`))
+      result.push({
+        id: item.name,
+        connectionID: connId,
+        name: meta ? fileNameOf(meta.originalPath) : displayNameOf(item.name),
+        originalPath: meta?.originalPath ?? '',
+        isDir: meta?.isDir ?? item.isDir,
+        mediaType: meta?.mediaType ?? item.mediaType,
+        size: meta?.size ?? item.size,
+        deletedAt: meta?.deletedAt ?? item.modTime,
+        broken: meta === null
+      })
+    }
+    result.sort((a, b) => b.deletedAt - a.deletedAt)
+    return result
+  }
+
+  async restore(
+    connId: string,
+    ids: string[]
+  ): Promise<{ restored: number; failed: Array<{ id: string; message: string }> }> {
+    const adapter = adapterOf(connId)
+    let restored = 0
+    const failed: Array<{ id: string; message: string }> = []
+
+    for (const rawId of ids) {
+      const id = rawId.replace(/[/\\]/g, '')
+      const storedPath = joinPath(TRASH_DIR, id)
+      const metaPath = `${storedPath}${TRASH_META_SUFFIX}`
+      try {
+        const meta = await readMeta(adapter, metaPath)
+        if (!meta) throw new Error('回收站元数据缺失，无法还原')
+        const dest = await uniqueDest(
+          adapter,
+          parentPath(meta.originalPath),
+          fileNameOf(meta.originalPath),
+          meta.isDir
+        )
+        await adapter.mkdir(parentPath(dest))
+        try {
+          await withTransientRetry(() => adapter.move(storedPath, dest))
+        } catch (error) {
+          if (!(await alreadyMoved(adapter, storedPath, dest))) throw error
+        }
+        await adapter.remove(metaPath).catch(() => undefined)
+        restored += 1
+      } catch (error) {
+        failed.push({ id, message: describeFailure(error) })
+      }
+    }
+    if (restored > 0) logger.info('storage', `从回收站还原 ${restored} 项（${connId}）`)
+    return { restored, failed }
+  }
+
+  async purge(connId: string, ids: string[]): Promise<{ count: number }> {
+    const adapter = adapterOf(connId)
+    let count = 0
+    for (const rawId of ids) {
+      const id = rawId.replace(/[/\\]/g, '')
+      const storedPath = joinPath(TRASH_DIR, id)
+      await withTransientRetry(() => adapter.remove(storedPath)).catch(() => undefined)
+      await withTransientRetry(() => adapter.remove(`${storedPath}${TRASH_META_SUFFIX}`)).catch(
+        () => undefined
+      )
+      count += 1
+    }
+    if (count > 0) logger.info('storage', `彻底删除回收站 ${count} 项（${connId}）`)
+    return { count }
+  }
+
+  async empty(connId: string): Promise<{ count: number }> {
+    const entries = await this.list(connId)
+    if (entries.length === 0) return { count: 0 }
+    return this.purge(
+      connId,
+      entries.map((entry) => entry.id)
+    )
+  }
+
+  /** 进入回收站页时静默清理过期项（保留天数取设置，默认 30 天） */
+  async autoClean(connId: string): Promise<{ count: number }> {
+    const days = Math.max(1, Number(settings.get('trash.retentionDays')) || 30)
+    const threshold = Date.now() - days * 24 * 60 * 60 * 1000
+    const entries = await this.list(connId)
+    const stale = entries.filter((entry) => !entry.broken && entry.deletedAt < threshold)
+    if (stale.length === 0) return { count: 0 }
+    return this.purge(
+      connId,
+      stale.map((entry) => entry.id)
+    )
+  }
+}
+
+export const trash = new TrashService()

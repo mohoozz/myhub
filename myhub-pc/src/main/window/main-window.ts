@@ -1,0 +1,273 @@
+import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron'
+import { join } from 'node:path'
+import type { WindowBounds } from '@shared/types'
+import { APP_NAME } from '@shared/constants'
+import { settings } from '../settings/store'
+import { logger } from '../utils/logger'
+import { broadcast } from '../ipc/events'
+import { buildApplicationMenu } from './menu'
+import { closeLoadingWindow } from './loading-window'
+import { closePlayerOverlay } from './player-overlay'
+
+const DEFAULT_WIDTH = 1180
+const DEFAULT_HEIGHT = 760
+const MIN_WIDTH = 760
+const MIN_HEIGHT = 520
+
+let mainWindow: BrowserWindow | null = null
+let boundsTimer: NodeJS.Timeout | null = null
+let floating = false
+let preFloatBounds: WindowBounds | null = null
+
+export function isFloating(): boolean {
+  return floating
+}
+
+const FLOAT_WIDTH = 420
+const FLOAT_HEIGHT = 280
+
+/** 主窗口自身变形为置顶悬浮小窗（PC-603）：同一浏览器窗口，播放元素不重建 */
+export function enterFloatMode(): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed() || floating) return
+  const current = win.getBounds()
+  preFloatBounds = {
+    x: current.x,
+    y: current.y,
+    width: current.width,
+    height: current.height
+  }
+  const saved = settings.get('window.miniBounds')
+  const area = screen.getDisplayMatching(current).workArea
+  const bounds: WindowBounds = saved
+    ? {
+        x: Math.min(Math.max(saved.x ?? area.x, area.x), area.x + area.width - saved.width),
+        y: Math.min(Math.max(saved.y ?? area.y, area.y), area.y + area.height - saved.height),
+        width: saved.width,
+        height: saved.height
+      }
+    : {
+        x: area.x + area.width - FLOAT_WIDTH - 24,
+        y: area.y + area.height - FLOAT_HEIGHT - 24,
+        width: FLOAT_WIDTH,
+        height: FLOAT_HEIGHT
+      }
+  floating = true
+  win.setMinimumSize(320, 180)
+  win.setAlwaysOnTop(true, 'screen-saver')
+  win.setBounds(bounds)
+  broadcast('evt:player-float', { floating: true })
+}
+
+export function exitFloatMode(): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed() || !floating) return
+  floating = false
+  win.setAlwaysOnTop(false)
+  win.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
+  if (preFloatBounds) {
+    win.setBounds(preFloatBounds)
+    preFloatBounds = null
+  }
+  broadcast('evt:player-float', { floating: false })
+}
+
+export function toggleFloatMode(): void {
+  if (floating) exitFloatMode()
+  else enterFloatMode()
+}
+
+export function getMainWindow(): BrowserWindow | null {
+  return mainWindow
+}
+
+function safeBounds(): WindowBounds {
+  const saved = settings.get('window.bounds')
+  if (saved) {
+    const visible = screen.getAllDisplays().some((display) => {
+      const area = display.workArea
+      const x = saved.x ?? area.x
+      const y = saved.y ?? area.y
+      return (
+        x < area.x + area.width - 80 &&
+        y < area.y + area.height - 80 &&
+        x + saved.width > area.x + 20 &&
+        y + saved.height > area.y + 20
+      )
+    })
+    if (visible) return saved
+  }
+  const area = screen.getPrimaryDisplay().workArea
+  return {
+    width: Math.min(DEFAULT_WIDTH, area.width - 80),
+    height: Math.min(DEFAULT_HEIGHT, area.height - 80)
+  }
+}
+
+function persistBounds(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  if (floating) {
+    settings.set('window.miniBounds', win.getBounds())
+    settings.scheduleFlush(400)
+    return
+  }
+  const maximized = win.isMaximized()
+  const bounds = maximized ? settings.get('window.bounds') : win.getBounds()
+  const payload: { 'window.bounds'?: WindowBounds; 'window.maximized': boolean } = {
+    'window.maximized': maximized
+  }
+  if (bounds) {
+    payload['window.bounds'] = {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height
+    }
+  }
+  settings.setMany(payload)
+  settings.scheduleFlush(400)
+}
+
+function schedulePersist(win: BrowserWindow): void {
+  if (boundsTimer) clearTimeout(boundsTimer)
+  boundsTimer = setTimeout(() => {
+    boundsTimer = null
+    persistBounds(win)
+  }, 400)
+  boundsTimer.unref?.()
+}
+
+/** 主题：三态（system/light/dark）与背景色同步，防窗口白闪 */
+export function applyTheme(mode: 'system' | 'light' | 'dark'): void {
+  nativeTheme.themeSource = mode
+  const dark = nativeTheme.shouldUseDarkColors
+  mainWindow?.setBackgroundColor(dark ? '#000000' : '#FFFFFF')
+  broadcast('evt:theme-changed', { dark })
+}
+
+export function createMainWindow(): BrowserWindow {
+  const bounds = safeBounds()
+  const dark = nativeTheme.shouldUseDarkColors
+  const isMac = process.platform === 'darwin'
+
+  const win = new BrowserWindow({
+    ...bounds,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
+    show: false,
+    title: APP_NAME,
+    backgroundColor: dark ? '#000000' : '#FFFFFF',
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 12 } }
+      : {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: { color: '#FAFBFC', symbolColor: '#6B7280', height: 36 }
+        }),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+
+  win.once('ready-to-show', () => {
+    if (settings.get('window.maximized')) win.maximize()
+    win.show()
+    closeLoadingWindow()
+  })
+
+  win.on('resize', () => schedulePersist(win))
+  win.on('move', () => schedulePersist(win))
+  win.on('maximize', () => schedulePersist(win))
+  win.on('unmaximize', () => schedulePersist(win))
+  win.on('close', () => {
+    if (boundsTimer) {
+      clearTimeout(boundsTimer)
+      boundsTimer = null
+    }
+    persistBounds(win)
+  })
+
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+    floating = false
+    // 主窗口关闭时一并销毁 Tier C 控制窗，避免留下无宿主的置顶透明窗
+    closePlayerOverlay()
+  })
+
+  // 「最小化自动进迷你悬浮窗」：运行期修改立即生效（每次事件读取设置）
+  win.on('minimize', () => {
+    if (!settings.get('player.autoFloatOnMinimize')) return
+    if (settings.get('security.lockOnMinimize')) return
+    if (floating) return
+    setTimeout(() => {
+      if (win.isDestroyed() || !win.isMinimized()) return
+      win.restore()
+      enterFloatMode()
+    }, 0)
+  })
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+  if (!app.isPackaged && rendererUrl) {
+    void win.loadURL(rendererUrl)
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    logger.error('lifecycle', `渲染进程异常退出：${details.reason}（exitCode=${details.exitCode}）`)
+  })
+
+  win.webContents.on('did-fail-load', (_event, code, description, url) => {
+    logger.error('lifecycle', `页面加载失败 ${code} ${description} ${url}`)
+  })
+
+  // 鼠标侧键（Windows 的 back / forward）→ 浏览页返回上一级
+  win.on('app-command', (_event, command) => {
+    if (command === 'browser-backward') broadcast('evt:command', { command: 'browse-back' })
+  })
+
+  // Ctrl+W / Alt+F4 不直接关窗，转交业务层决策（浏览器标签关闭 / mini、播放器拦截）
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    const key = input.key.toLowerCase()
+    const primary = isMac ? input.meta : input.control
+    if (primary && key === 'w') {
+      event.preventDefault()
+      broadcast('evt:command', { command: 'close-tab' })
+      return
+    }
+    if (!isMac && input.alt && key === 'f4') {
+      event.preventDefault()
+      broadcast('evt:command', { command: 'window-close' })
+    }
+  })
+
+  buildApplicationMenu(win)
+  mainWindow = win
+  nativeTheme.on('updated', () => {
+    const nowDark = nativeTheme.shouldUseDarkColors
+    mainWindow?.setBackgroundColor(nowDark ? '#000000' : '#FFFFFF')
+    mainWindow?.setTitleBarOverlay?.(
+      nowDark
+        ? { color: '#0A0A0A', symbolColor: '#E0E0E0', height: 36 }
+        : { color: '#FAFBFC', symbolColor: '#6B7280', height: 36 }
+    )
+    broadcast('evt:theme-changed', { dark: nowDark })
+  })
+
+  return win
+}
+
+export function focusMainWindow(): void {
+  if (!mainWindow) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.focus()
+}

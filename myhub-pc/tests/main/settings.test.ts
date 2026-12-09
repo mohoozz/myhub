@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SettingsStore, coerceSetting } from '@main/settings/store'
+import { AppLogger } from '@main/utils/logger'
+import { DEFAULT_SETTINGS } from '@shared/settings'
+
+describe('coerceSetting', () => {
+  it('枚举值过滤', () => {
+    expect(coerceSetting('app.themeMode', 'dark')).toBe('dark')
+    expect(coerceSetting('app.themeMode', 'neon')).toBeUndefined()
+    expect(coerceSetting('browse.viewMode', 'list')).toBe('list')
+  })
+
+  it('数值范围与取整', () => {
+    expect(coerceSetting('browse.fileNameLines', 3.6)).toBe(4)
+    expect(coerceSetting('browse.fileNameLines', 9)).toBeUndefined()
+    expect(coerceSetting('reader.fontSize', 'bad')).toBeUndefined()
+  })
+
+  it('布尔值类型校验', () => {
+    expect(coerceSetting('browse.showFeedEntry', true)).toBe(true)
+    expect(coerceSetting('browse.showFeedEntry', 'yes')).toBeUndefined()
+  })
+
+  it('窗口 bounds 非法回落 null', () => {
+    expect(coerceSetting('window.bounds', { width: 1000, height: 700, x: 10, y: 20 })).toEqual({
+      width: 1000,
+      height: 700,
+      x: 10,
+      y: 20
+    })
+    expect(coerceSetting('window.bounds', { width: 10, height: 10 })).toBeNull()
+  })
+
+  it('排序偏好与连接状态过滤非法项', () => {
+    const sorts = coerceSetting('browse.sortPreferences.v1', {
+      'c|/': { key: 'size', ascending: false },
+      bad: { key: 'nope' }
+    })
+    expect(sorts).toEqual({ 'c|/': { key: 'size', ascending: false } })
+
+    const states = coerceSetting('connectionTestStates.v1', {
+      c1: { ok: true, latencyMs: 12, testedAt: 1, route: 'internal' },
+      c2: 'nope'
+    })
+    expect(Object.keys(states ?? {})).toEqual(['c1'])
+  })
+})
+
+describe('SettingsStore', () => {
+  let dir = ''
+  let store: SettingsStore
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'myhub-settings-'))
+    const logger = new AppLogger()
+    logger.init({ dir: join(dir, 'logs'), minLevel: 'error' })
+    store = new SettingsStore()
+    store.load(join(dir, 'settings.json'), logger)
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('首次加载写入默认值', () => {
+    expect(store.get('app.themeMode')).toBe(DEFAULT_SETTINGS['app.themeMode'])
+    expect(store.getAll()['browse.viewMode']).toBe('grid')
+  })
+
+  it('set 校验并广播变更', () => {
+    const seen: Array<[string, unknown]> = []
+    store.onChange((key, value) => seen.push([key, value]))
+    store.set('browse.viewMode', 'list')
+    expect(store.get('browse.viewMode')).toBe('list')
+    expect(seen).toEqual([['browse.viewMode', 'list']])
+  })
+
+  it('非法值抛错且保持原值', () => {
+    expect(() => store.set('browse.viewMode', 'magazine')).toThrow()
+    expect(store.get('browse.viewMode')).toBe('grid')
+  })
+
+  it('导入导出快照剔除运行时键', () => {
+    store.set('window.bounds', { width: 900, height: 600 })
+    const snapshot = store.exportSnapshot()
+    expect('window.bounds' in snapshot).toBe(false)
+    expect(snapshot['browse.viewMode']).toBe('grid')
+
+    const result = store.importSnapshot({
+      'browse.viewMode': 'list',
+      'player.landscapePreferred': true,
+      unknownKey: 1
+    })
+    expect(result.skipped).toBe(2)
+    expect(store.get('browse.viewMode')).toBe('list')
+  })
+})

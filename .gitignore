@@ -16,3 +16,7 @@ build/
 dist/
 bin/
 deploy/.cache/
+
+# myhub-pc 的打包资源（图标 / entitlements）需要入库
+!myhub-pc/build/
+!myhub-pc/build/**

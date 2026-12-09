@@ -1,0 +1,77 @@
+/**
+ * 设计令牌（移植自 prototype/_shared.css，§2.10）
+ * 配色纪律：主色 #2563EB / 中性灰 / 语义红 #DC2626 / 状态绿红仅用于连接状态
+ */
+:root {
+  --primary: #2563eb;
+  --primary-dark: #3b82f6;
+  --primary-ink: #1d4ed8;
+  --primary-soft: rgba(37, 99, 235, 0.08);
+  --primary-soft-strong: rgba(37, 99, 235, 0.12);
+
+  --page-bg: #ffffff;
+  --card-bg: #ffffff;
+  --sidebar-bg: #ffffff;
+  --card-border: #edf0f3;
+  --field-fill: #f3f4f6;
+  --text-primary: #1a1a2e;
+  --text-secondary: #6b7280;
+  --text-faint: #9ca3af;
+  --separator: #e5e7eb;
+  --hover: rgba(37, 99, 235, 0.05);
+  --overlay-bg: rgba(255, 255, 255, 0.94);
+  --titlebar-bg: #fafbfc;
+  --thumb-bg: #f5f7fa;
+
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.08);
+  --state-ok: #16a34a;
+  --state-bad: #dc2626;
+
+  --r-card: 12px;
+  --r-button: 20px;
+  --r-input: 8px;
+  --r-capsule: 26px;
+
+  --shadow-card: 0 1px 3px rgba(17, 24, 39, 0.07);
+  --shadow-float: 0 5px 16px rgba(17, 24, 39, 0.1);
+  --shadow-lift: 0 5px 14px rgba(37, 99, 235, 0.2);
+
+  --sidebar-width: 200px;
+  --sidebar-collapsed: 64px;
+  --titlebar-height: 36px;
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --page-bg: #000000;
+  --card-bg: #121212;
+  --sidebar-bg: #0a0a0a;
+  --card-border: #262626;
+  --field-fill: #1c1c1e;
+  --text-primary: #e0e0e0;
+  --text-secondary: #888888;
+  --text-faint: #5a5a5e;
+  --separator: #262626;
+  --hover: rgba(59, 130, 246, 0.12);
+  --overlay-bg: rgba(18, 18, 18, 0.94);
+  --titlebar-bg: #0d0d0d;
+  --thumb-bg: #1c1c1e;
+  --primary: #3b82f6;
+  --primary-ink: #93b4f8;
+  --primary-soft: rgba(59, 130, 246, 0.16);
+  --primary-soft-strong: rgba(59, 130, 246, 0.22);
+
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

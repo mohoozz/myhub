@@ -1,0 +1,16 @@
+{
+  "$comment": "二进制下载清单。sha256 为空时脚本拒绝执行；首次执行 `node scripts/fetch-binaries.mjs --update-hashes` 下载并回填真实哈希后提交。归档格式支持 zip / tar.xz / tar.gz / raw。",
+  "win32-x64": [
+    {
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-08-12-40/ffmpeg-N-129650-g2b5f17425f-win64-lgpl.zip",
+      "archive": "zip",
+      "sha256": "358467820200295c208e2c58c42f8abb810b998fd794fc80ac41350bb865d048",
+      "files": {
+        "ffmpeg.exe": "ffmpeg.exe",
+        "ffprobe.exe": "ffprobe.exe"
+      }
+    }
+  ],
+  "darwin-x64": [],
+  "darwin-arm64": []
+}
