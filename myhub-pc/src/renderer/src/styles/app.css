@@ -57,7 +57,7 @@ button {
   color: var(--text-secondary);
   -webkit-app-region: drag;
   padding-left: 76px;
-  padding-right: 148px;
+  padding-right: 138px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -65,6 +65,57 @@ button {
 .titlebar.mac {
   padding-left: 84px;
   padding-right: 12px;
+}
+
+/* Windows 自绘窗口按钮：固定在最右上角、盖在播放器/阅读器之上。
+   和页面同一次绘制，整窗黑页切换时不会再出现原生覆盖层先变色的一帧闪烁。
+   容器不画自己的底色：正常情况下透出标题栏，弹窗遮罩 / 播放器整窗黑页压在上面时
+   也会跟着底层一起变暗，不会在右上角留一块比周围更亮的白条。 */
+.win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 10000;
+  display: flex;
+  height: var(--titlebar-height);
+  -webkit-app-region: no-drag;
+}
+
+.win-btn {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  -webkit-app-region: no-drag;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.win-btn:hover {
+  background: var(--field-fill);
+  color: var(--text-primary);
+}
+
+.win-btn.close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+.win-controls.dark .win-btn {
+  color: rgba(255, 255, 255, 0.88);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+.win-controls.dark .win-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.win-controls.dark .win-btn.close:hover {
+  background: #e81123;
+  color: #fff;
 }
 
 /* 被全屏沉浸层（播放器 / 阅读器）盖住时注销拖拽区。
@@ -103,7 +154,8 @@ button {
     display: grid;
   }
   .titlebar {
-    padding-right: 96px;
+    /* 自绘按钮固定 3 × 46px，窄窗口也须完整避让，否则标题会跑到按钮下面 */
+    padding-right: 138px;
   }
 }
 
@@ -233,7 +285,7 @@ button {
 
 .content.has-mini .scroll:not(:has(.bottom-safe)),
 .content.has-mini .set-body:not(:has(.bottom-safe)) {
-  padding-bottom: calc(56px + 30px);
+  padding-bottom: calc(76px + 30px);
 }
 
 .bottom-safe {
@@ -242,8 +294,8 @@ button {
 }
 
 .content.has-mini .bottom-safe {
-  /* mini 条 60px + 距底 14px + 12px 留白 − 滚动容器自身 16px 内边距 */
-  height: calc(60px + 14px + 12px - 16px);
+  /* mini 条 76px + 距底 14px + 12px 留白 − 滚动容器自身 16px 内边距 */
+  height: calc(76px + 14px + 12px - 16px);
 }
 
 .mini-player {
@@ -289,7 +341,7 @@ button {
 }
 
 .mini-title {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -297,7 +349,7 @@ button {
 }
 
 .mini-sub {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -851,8 +903,8 @@ button {
 }
 
 /* 「正在打开」遮罩：点开文件到出画面之间给等待反馈。
-   不做全窗压暗：Windows 原生窗口按钮区（titleBarOverlay）由系统绘制、
-   盖在页面之上，CSS 遮罩压不到它，压暗后右上角会留一块亮色，看起来像按钮被高亮。 */
+   不做全窗压暗：整窗压暗会让进入播放的一瞬间出现明显的亮度跳变，
+   只保留居中的提示卡片，让画面自己接管背景。 */
 .opening-mask {
   position: fixed;
   inset: 0;
@@ -975,6 +1027,10 @@ button {
   width: min(720px, calc(100vw - 48px));
 }
 
+.modal.narrow {
+  width: min(420px, calc(100vw - 48px));
+}
+
 .modal h3 {
   font-size: 15px;
   margin-bottom: 14px;
@@ -985,6 +1041,41 @@ button {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+
+/* 确认框正文：左侧状态图标 + 右侧说明，替代原生消息框的纯文本排版 */
+.confirm-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.confirm-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+}
+
+.confirm-icon.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.confirm-text {
+  flex: 1;
+  min-width: 0;
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+  /* 调用方用 \n 分行描述操作后果，保留换行更易读 */
+  white-space: pre-line;
+  word-break: break-word;
 }
 
 /* ============ 快捷键速查 ============ */
@@ -1862,7 +1953,8 @@ button:disabled.pressed,
 }
 
 .content.has-mini .transfer-banner {
-  bottom: 82px;
+  /* 76px mini 条 + 14px 距底 + 8px 间隙 */
+  bottom: 98px;
 }
 
 .transfer-row {
@@ -2200,7 +2292,7 @@ button:disabled.pressed,
   -webkit-app-region: drag;
 }
 
-/* 查看器覆盖整个窗口，顶部条需要给原生窗口控制按钮让位 */
+/* 查看器覆盖整个窗口，顶部条需要给右上角自绘窗口按钮让位 */
 .viewer-bar.mac {
   padding-left: 84px;
 }
@@ -2481,7 +2573,7 @@ button:disabled.pressed,
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.72), transparent);
 }
 
-/* 主窗口标题栏按钮避让（与 .titlebar 的 148px 约定一致）；全屏/透明控制窗不加 */
+/* 主窗口标题栏按钮避让：自绘按钮 3 × 46px，再留 10px 余量；全屏/透明控制窗不加 */
 .p-top.win {
   padding-right: 148px;
 }
@@ -2913,11 +3005,13 @@ button:disabled.pressed,
 /* ---- mini 播放条（同一 <video> 元素换容器） ---- */
 .player-mini {
   position: relative;
-  height: 60px;
+  /* 底部 14px 专门留给进度条带：缩略图底边与进度条之间留出可见间隔，
+     进度条也不再压住卡片圆角的弧线 */
+  height: 76px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 10px;
+  gap: 14px;
+  padding: 8px 12px 14px;
   border-radius: var(--r-capsule);
   background: var(--overlay-bg);
   border: 1px solid var(--card-border);
@@ -2931,9 +3025,9 @@ button:disabled.pressed,
 .mini-stage {
   position: relative;
   flex: none;
-  width: 88px;
-  height: 48px;
-  border-radius: 9px;
+  width: 104px;
+  height: 52px;
+  border-radius: 10px;
   overflow: hidden;
   background: #000;
 }
@@ -2971,7 +3065,7 @@ button:disabled.pressed,
 }
 
 .mini-title {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2979,7 +3073,7 @@ button:disabled.pressed,
 }
 
 .mini-sub {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2994,6 +3088,8 @@ button:disabled.pressed,
 }
 
 .player-layer.mini .pbtn {
+  min-width: 36px;
+  height: 32px;
   color: var(--text-secondary);
 }
 
@@ -3004,9 +3100,9 @@ button:disabled.pressed,
 
 .mini-progress {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 4px;
+  left: 16px;
+  right: 16px;
+  bottom: 6px;
   height: 3px;
   border-radius: 2px;
   background: var(--separator);

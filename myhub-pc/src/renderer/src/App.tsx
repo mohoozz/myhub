@@ -7,10 +7,12 @@ import { useApp } from './store/app-store'
 import { usePlayer } from './store/player-store'
 import { Sidebar, navItems } from './components/Sidebar'
 import { PlayerLayer } from './components/player/PlayerLayer'
+import { WindowControls } from './components/WindowControls'
 import { OpeningOverlay } from './components/OpeningOverlay'
 import { ShortcutCheatSheet } from './components/ShortcutCheatSheet'
 import { Toasts } from './components/Toasts'
 import { LockScreen } from './components/LockScreen'
+import { ConfirmHost } from './lib/confirm'
 import { BrowsePage } from './pages/BrowsePage'
 import { ReadingPage } from './pages/ReadingPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -209,7 +211,9 @@ export function App(): JSX.Element {
       <DownloadsPanel />
       <Toasts />
       <ShortcutCheatSheet />
+      <ConfirmHost />
       {locked ? <LockScreen /> : null}
+      <WindowControls />
     </div>
   )
 }

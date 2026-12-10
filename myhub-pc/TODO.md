@@ -101,7 +101,7 @@
 - [x] **重复点击当前导航项 → 回到该模块起始页**（浏览页回连接源列表）
 - [x] 页面保活：路由切换用 CSS 隐藏（不卸载），保留滚动位置 / 搜索词 / 选择态
 - [x] 四条全屏路由（播放器 / 小说 / 漫画 / 纯文本）不随导航销毁；音乐播放页子路由**暂不创建**（PC-801~809 暂缓）
-- [x] Windows 自绘标题栏（`titleBarStyle:'hidden'` + `titleBarOverlay`）+ 拖拽区；macOS `hiddenInset` 保留交通灯
+- [x] Windows 自绘标题栏（`titleBarStyle:'hidden'` + 渲染层自绘窗口按钮 `WindowControls`）+ 拖拽区；macOS `hiddenInset` 保留交通灯
 - [x] 底部常驻 mini 播放条容器（跨页面存在，与导航同层）
 - [x] 窗口 bounds / 最大化 / 侧边栏折叠状态持久化与恢复
 

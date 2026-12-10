@@ -5,7 +5,7 @@
  * - 会话终止彻底：kill 子进程 + AbortController + 注销代理会话；
  * - 状态机统一上报出口（ended 锁定、seek 吸附、自愈看门狗）。
  */
-import { nativeTheme, type BrowserWindow } from 'electron'
+import { type BrowserWindow } from 'electron'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -125,28 +125,6 @@ class PlayerService {
 
   bindWindow(getter: () => BrowserWindow | null): void {
     this.getWindow = getter
-  }
-
-  /**
-   * 播放器是整窗黑色沉浸页：把 Windows 原生窗口按钮区（titleBarOverlay）一起染黑，
-   * 否则右上角会留一块白底，看起来像 UI 破图。关闭播放器后按当前主题还原。
-   */
-  private applyTitleBarChrome(playing: boolean): void {
-    if (process.platform === 'darwin') return
-    const win = this.getWindow()
-    if (!win || win.isDestroyed()) return
-    const dark = playing || nativeTheme.shouldUseDarkColors
-    try {
-      win.setTitleBarOverlay(
-        playing
-          ? { color: '#000000', symbolColor: '#E0E0E0', height: 36 }
-          : dark
-            ? { color: '#0A0A0A', symbolColor: '#E0E0E0', height: 36 }
-            : { color: '#FAFBFC', symbolColor: '#6B7280', height: 36 }
-      )
-    } catch {
-      // 窗口创建时未启用覆盖层或正在销毁，忽略
-    }
   }
 
   get session(): PlayerSession | null {
@@ -560,9 +538,6 @@ class PlayerService {
     this.state.setReadyInfo(probe.duration)
     this.state.setWarning(warning)
     this.startTicker()
-    // 整窗黑页要等会话广播出去、渲染进程挂上 PlayerLayer 之后才成立：
-    // 提前在 open() 开头染黑，探活/缓冲期间就会把黑块压在仍然亮色的浏览页右上角（看起来像按钮破图）
-    this.applyTitleBarChrome(true)
     broadcast('evt:player-session', session)
     broadcast('evt:player-state', this.state.snapshot())
     logger.info(
@@ -687,7 +662,6 @@ class PlayerService {
     const context = this.current
     this.current = null
     this.stopTicker()
-    this.applyTitleBarChrome(false)
     if (!context) {
       broadcast('evt:player-session', null)
       return

@@ -197,7 +197,7 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
         className={[
           'p-top',
           chromeVisible && !locked ? '' : 'hidden',
-          // 主窗口（非全屏）要给系统标题栏按钮留避让；透明控制窗没有系统按钮
+          // 主窗口（非全屏）要给右上角自绘窗口按钮留避让；透明控制窗没有这些按钮
           !overlay && !fullscreen ? (isMac ? 'mac' : 'win') : ''
         ]
           .filter(Boolean)

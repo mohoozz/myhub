@@ -20,6 +20,7 @@ import { MEDIA_TYPE_LABEL } from '@shared/constants'
 import { filterEntries, sortEntries } from '@shared/sort'
 import { formatBytes, formatDateTime, formatDuration, formatPercent } from '@shared/format'
 import { api, errorText } from '../lib/api'
+import { confirmDialog } from '../lib/confirm'
 import { Icon, type IconName } from '../lib/icons'
 import { baseName, parentPath } from '../lib/paths'
 import { useShortcutContext } from '../lib/use-shortcuts'
@@ -606,13 +607,16 @@ export function BrowsePage(): JSX.Element {
       const onlyFailed = targets.filter((entry) => failedPaths.has(entry.path))
       const reason = failed[0].message
       const code = failed[0].code ? `（${failed[0].code}）` : ''
-      if (
-        onlyFailed.length > 0 &&
-        window.confirm(
-          `回收站不可用：${reason}${code}\n\n是否只对失败的 ${onlyFailed.length} 项降级为彻底删除？此操作不可恢复。`
-        )
-      ) {
-        await removeEntries(onlyFailed, true)
+      if (onlyFailed.length > 0) {
+        const confirmed = await confirmDialog({
+          title: '彻底删除',
+          message: `回收站不可用：${reason}${code}\n是否只对失败的 ${onlyFailed.length} 项降级为彻底删除？此操作不可恢复。`,
+          confirmText: '彻底删除',
+          danger: true
+        })
+        if (confirmed) await removeEntries(onlyFailed, true)
+        else if (trashed.length === 0) toast('已取消删除')
+        else toast(`删除失败 ${failed.length} 项：${reason}${code}`, 'error')
       } else if (trashed.length === 0) {
         toast('已取消删除')
       } else {

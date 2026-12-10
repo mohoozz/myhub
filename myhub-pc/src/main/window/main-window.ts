@@ -172,8 +172,10 @@ export function createMainWindow(): BrowserWindow {
     ...(isMac
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 12 } }
       : {
-          titleBarStyle: 'hidden' as const,
-          titleBarOverlay: { color: '#FAFBFC', symbolColor: '#6B7280', height: 36 }
+          // Windows / Linux 不使用原生 Window Controls Overlay：右上角最小化/最大化/关闭
+          // 由渲染层自绘（WindowControls），才能和整窗黑色播放页在同一帧切换，
+          // 避免原生覆盖层先变黑、页面下一帧才变黑造成的闪烁
+          titleBarStyle: 'hidden' as const
         }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -193,8 +195,14 @@ export function createMainWindow(): BrowserWindow {
 
   win.on('resize', () => schedulePersist(win))
   win.on('move', () => schedulePersist(win))
-  win.on('maximize', () => schedulePersist(win))
-  win.on('unmaximize', () => schedulePersist(win))
+  win.on('maximize', () => {
+    schedulePersist(win)
+    broadcast('evt:window-state', { maximized: true })
+  })
+  win.on('unmaximize', () => {
+    schedulePersist(win)
+    broadcast('evt:window-state', { maximized: false })
+  })
   win.on('close', (event) => {
     // 关闭到托盘（PC-601）：真正退出（托盘「退出」/ 应用退出）时放行
     if (settings.get('window.closeToTray') && !isQuitting()) {
@@ -308,11 +316,6 @@ export function createMainWindow(): BrowserWindow {
   nativeTheme.on('updated', () => {
     const nowDark = nativeTheme.shouldUseDarkColors
     mainWindow?.setBackgroundColor(nowDark ? '#000000' : '#FFFFFF')
-    mainWindow?.setTitleBarOverlay?.(
-      nowDark
-        ? { color: '#0A0A0A', symbolColor: '#E0E0E0', height: 36 }
-        : { color: '#FAFBFC', symbolColor: '#6B7280', height: 36 }
-    )
     broadcast('evt:theme-changed', { dark: nowDark })
   })
 

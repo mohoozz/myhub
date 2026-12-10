@@ -190,6 +190,19 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
       getWindow()?.close()
     },
 
+    'app:minimizeWindow': () => {
+      getWindow()?.minimize()
+    },
+
+    'app:toggleMaximizeWindow': () => {
+      const window = getWindow()
+      if (!window) return
+      if (window.isMaximized()) window.unmaximize()
+      else window.maximize()
+    },
+
+    'app:windowState': () => ({ maximized: getWindow()?.isMaximized() === true }),
+
     'app:pickDirectory': async () => {
       const window = getWindow()
       const result = window

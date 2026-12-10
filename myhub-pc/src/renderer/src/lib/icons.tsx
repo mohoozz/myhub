@@ -41,6 +41,9 @@ const ICONS = {
     '<path d="M9 11l3 3 9.5-9.5"/><path d="M20.5 12v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/>',
   more: '<circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
   minus: '<path d="M5 12h14"/>',
+  'win-max': '<rect x="5.5" y="5.5" width="13" height="13" rx="1"/>',
+  'win-restore':
+    '<rect x="5" y="9" width="10.5" height="10.5" rx="1"/><path d="M9 6h7.5A2.5 2.5 0 0 1 19 8.5V16"/>',
   upload:
     '<path d="M21 15.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3.5"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v13"/>',
   download:

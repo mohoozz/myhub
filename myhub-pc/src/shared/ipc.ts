@@ -151,6 +151,10 @@ export type IpcOutcome<T> = { ok: true; data: T } | { ok: false; error: IpcError
 export interface IpcRequests {
   'app:getInfo': { req: void; res: AppInfo }
   'app:closeWindow': { req: void; res: void }
+  /** 自绘窗口按钮：最小化 / 最大化切换 / 查询最大化状态 */
+  'app:minimizeWindow': { req: void; res: void }
+  'app:toggleMaximizeWindow': { req: void; res: void }
+  'app:windowState': { req: void; res: { maximized: boolean } }
   'app:pickDirectory': { req: void; res: string | null }
   'app:revealPath': { req: { path: string }; res: void }
   'app:openLogsDir': { req: void; res: void }
@@ -443,6 +447,8 @@ export type IpcResponseOf<C extends IpcRequestChannel> = IpcRequests[C]['res']
 
 export interface IpcEvents {
   'evt:theme-changed': { dark: boolean }
+  /** 最大化 / 还原：自绘窗口按钮据此切换图标 */
+  'evt:window-state': { maximized: boolean }
   'evt:settings-changed': { key: SettingsKey; value: unknown }
   /** 应用锁上锁（最小化 / 锁屏 / 手动） */
   'evt:app-lock': { locked: boolean }
@@ -499,6 +505,9 @@ export type IpcEventOf<C extends IpcEventChannel> = IpcEvents[C]
 export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'app:getInfo',
   'app:closeWindow',
+  'app:minimizeWindow',
+  'app:toggleMaximizeWindow',
+  'app:windowState',
   'app:pickDirectory',
   'app:revealPath',
   'app:openLogsDir',
@@ -646,6 +655,7 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
 
 export const IPC_EVENT_CHANNELS: readonly IpcEventChannel[] = [
   'evt:theme-changed',
+  'evt:window-state',
   'evt:settings-changed',
   'evt:app-lock',
   'evt:connections-changed',
@@ -685,6 +695,9 @@ export interface MyHubApi {
   app: {
     getInfo(): Promise<IpcOutcome<AppInfo>>
     closeWindow(): Promise<IpcOutcome<void>>
+    minimizeWindow(): Promise<IpcOutcome<void>>
+    toggleMaximizeWindow(): Promise<IpcOutcome<void>>
+    windowState(): Promise<IpcOutcome<{ maximized: boolean }>>
     /** 拖拽上传取本地绝对路径（preload 内 `webUtils.getPathForFile`，渲染层不接触 Node） */
     pathForFile(file: unknown): string
     pickDirectory(): Promise<IpcOutcome<string | null>>

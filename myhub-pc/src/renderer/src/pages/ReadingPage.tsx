@@ -9,6 +9,7 @@ import {
   formatRelativeTime
 } from '@shared/format'
 import { api } from '../lib/api'
+import { confirmDialog } from '../lib/confirm'
 import { Icon, type IconName } from '../lib/icons'
 import { baseName } from '../lib/paths'
 import { isEditableTarget } from '../lib/use-shortcuts'
@@ -244,11 +245,16 @@ export function ReadingPage(): JSX.Element {
 
   const removeRecords = async (targets: ReadingProgressItem[]): Promise<void> => {
     if (targets.length === 0) return
-    const message =
-      targets.length === 1
-        ? `删除「${titleOf(targets[0])}」的阅读记录？\n只清除进度，源文件会保留。`
-        : `删除选中的 ${targets.length} 条阅读记录？\n只清除进度，源文件会保留。`
-    if (!window.confirm(message)) return
+    const confirmed = await confirmDialog({
+      title: '删除阅读记录',
+      message:
+        targets.length === 1
+          ? `将删除「${titleOf(targets[0])}」的阅读记录。\n只清除进度，源文件会保留。`
+          : `将删除选中的 ${targets.length} 条阅读记录。\n只清除进度，源文件会保留。`,
+      confirmText: '删除',
+      danger: true
+    })
+    if (!confirmed) return
     const outcome = await api.progress.remove(
       targets.map((item) => ({ connId: item.connectionID, path: item.filePath }))
     )
@@ -263,11 +269,16 @@ export function ReadingPage(): JSX.Element {
 
   const removeSources = async (targets: ReadingProgressItem[]): Promise<void> => {
     if (targets.length === 0) return
-    const message =
-      targets.length === 1
-        ? `将「${titleOf(targets[0])}」的源文件移入回收站？\n该文件的阅读记录也会一并移除。`
-        : `将选中的 ${targets.length} 个源文件移入回收站？\n对应的阅读记录也会一并移除。`
-    if (!window.confirm(message)) return
+    const confirmed = await confirmDialog({
+      title: '删除源文件',
+      message:
+        targets.length === 1
+          ? `将「${titleOf(targets[0])}」的源文件移入回收站。\n该文件的阅读记录也会一并移除。`
+          : `将选中的 ${targets.length} 个源文件移入回收站。\n对应的阅读记录也会一并移除。`,
+      confirmText: '移入回收站',
+      danger: true
+    })
+    if (!confirmed) return
     const groups = new Map<string, string[]>()
     for (const item of targets) {
       const list = groups.get(item.connectionID) ?? []

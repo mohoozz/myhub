@@ -135,6 +135,8 @@ let lastProgressAt = 0
 let preparedSessionId: string | null = null
 let listenersBound = false
 let pendingOpen = 0
+/** open() 期间新会话到位后要切全屏（打开前已有 mini/悬浮会话时不在开头提前切） */
+let pendingFullOnAdopt = false
 /** 已尝试过降级的层（`sessionId:tier`），防止 A→B→A 反复重开 */
 let fallbackTriedKey: string | null = null
 let fallbackPending = false
@@ -401,10 +403,15 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     adoptSession(session) {
       const previous = get().session
       const same = previous?.id === session.id
+      // 打开流程里主进程会先终止旧会话，但渲染层为防闪烁会暂时保留旧 session；
+      // 新会话真正到位这一刻再切全屏，避免加载期间旧播放层被撑成整窗
+      const goFull = !same && pendingFullOnAdopt
+      if (goFull) pendingFullOnAdopt = false
       set({
         session,
         busy: false,
         error: null,
+        ...(goFull ? { mode: 'full' as const } : {}),
         ...(same
           ? {}
           : {
@@ -449,11 +456,14 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       }
       pendingOpen += 1
       fallbackTriedKey = null
+      // 已有会话（mini 播放条 / 悬浮窗）时先保持原形态继续显示：主进程打开新文件会先
+      // 关掉旧会话，若这里提前切 full，旧播放层会占满整窗，和「正在打开」提示同时出现
+      pendingFullOnAdopt = current !== null
       const preferredSpeed = useApp.getState().settings['player.defaultSpeed']
       set({
         busy: true,
         error: null,
-        mode: 'full',
+        ...(current === null ? { mode: 'full' as const } : {}),
         locked: false,
         chromeVisible: true,
         nextDismissed: false,
@@ -476,6 +486,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
           if (session.engine === 'mpv') void api.player.setFullscreen(true).catch(() => undefined)
         }
       } catch (error) {
+        pendingFullOnAdopt = false
         set({ busy: false, session: null, status: null, error: { message: errorText(error) } })
       } finally {
         pendingOpen = Math.max(0, pendingOpen - 1)

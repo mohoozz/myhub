@@ -24,6 +24,9 @@ const api: MyHubApi = {
   app: {
     getInfo: () => invoke('app:getInfo'),
     closeWindow: () => invoke('app:closeWindow'),
+    minimizeWindow: () => invoke('app:minimizeWindow'),
+    toggleMaximizeWindow: () => invoke('app:toggleMaximizeWindow'),
+    windowState: () => invoke('app:windowState'),
     pathForFile: (file) =>
       webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]),
     pickDirectory: () => invoke('app:pickDirectory'),

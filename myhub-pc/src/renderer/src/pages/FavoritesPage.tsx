@@ -3,6 +3,7 @@ import type { FavoriteItem, TrashEntry } from '@shared/types'
 import { MEDIA_TYPE_LABEL } from '@shared/constants'
 import { formatBytes, formatDuration } from '@shared/format'
 import { api, errorText } from '../lib/api'
+import { confirmDialog } from '../lib/confirm'
 import { Icon, type IconName } from '../lib/icons'
 import { baseName } from '../lib/paths'
 import { useApp } from '../store/app-store'
@@ -316,7 +317,13 @@ export function TrashPanel(): JSX.Element {
 
   const purge = async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return
-    if (!window.confirm(`彻底删除 ${ids.length} 项？此操作不可恢复。`)) return
+    const confirmed = await confirmDialog({
+      title: '彻底删除',
+      message: `${ids.length} 项将从回收站中彻底删除。\n此操作不可恢复。`,
+      confirmText: '彻底删除',
+      danger: true
+    })
+    if (!confirmed) return
     const outcome = await api.files.purgeTrash(connId, ids)
     if (!outcome.ok) toast(outcome.error.message, 'error')
     else toast(`已彻底删除 ${outcome.data.count} 项`)
@@ -324,7 +331,13 @@ export function TrashPanel(): JSX.Element {
   }
 
   const empty = async (): Promise<void> => {
-    if (!window.confirm('清空回收站？此操作不可恢复。')) return
+    const confirmed = await confirmDialog({
+      title: '清空回收站',
+      message: '回收站中的内容将被彻底删除。\n此操作不可恢复。',
+      confirmText: '清空',
+      danger: true
+    })
+    if (!confirmed) return
     const outcome = await api.files.emptyTrash(connId)
     if (!outcome.ok) toast(outcome.error.message, 'error')
     else toast(`已清空 ${outcome.data.count} 项`)
