@@ -24,6 +24,7 @@ export interface SettingsShape {
   'browse.sortAscending': boolean
   'browse.viewMode': ViewMode
   'browse.fileNameLines': number
+  'browse.openOnSingleClick': boolean
   'browse.sortPreferences.v1': Record<string, SortPreference>
   'browse.showFeedEntry': boolean
   // 收藏 / 阅读
@@ -49,6 +50,7 @@ export interface SettingsShape {
   'player.seekStepSeconds': number
   'player.playMode': PlayMode
   'player.embeddedSubtitleEncoding': EmbeddedSubtitleEncoding
+  'player.exitFullscreenToMini': boolean
   'player.autoFloatOnMinimize': boolean
   'player.startFullscreen': boolean
   'player.syncSystemVolume': boolean
@@ -62,6 +64,7 @@ export interface SettingsShape {
   'browser.privateMode': boolean
   'browser.maxTabs': number
   'browser.openNewTabInForeground': boolean
+  'browser.showTabStrip': boolean
   'browser.session.tabs': unknown
   'browser.session.activeTabID': string | null
   'browser.shortcuts.seeded': boolean
@@ -69,6 +72,7 @@ export interface SettingsShape {
   'cache.totalLimitMB': number
   'cache.contentCachingEnabled': boolean
   'trash.retentionDays': number
+  'downloads.directory': string
   // 安全
   'security.appLockEnabled': boolean
   'security.lockOnMinimize': boolean
@@ -90,6 +94,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'browse.sortAscending': true,
   'browse.viewMode': 'grid',
   'browse.fileNameLines': 3,
+  'browse.openOnSingleClick': true,
   'browse.sortPreferences.v1': {},
   'browse.showFeedEntry': false,
   'favorites.viewMode': 'grid',
@@ -112,6 +117,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'player.seekStepSeconds': 10,
   'player.playMode': 'listLoop',
   'player.embeddedSubtitleEncoding': 'auto',
+  'player.exitFullscreenToMini': false,
   'player.autoFloatOnMinimize': false,
   'player.startFullscreen': false,
   'player.syncSystemVolume': false,
@@ -123,12 +129,14 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'browser.privateMode': false,
   'browser.maxTabs': 12,
   'browser.openNewTabInForeground': true,
+  'browser.showTabStrip': true,
   'browser.session.tabs': null,
   'browser.session.activeTabID': null,
   'browser.shortcuts.seeded': false,
   'cache.totalLimitMB': 2048,
   'cache.contentCachingEnabled': true,
   'trash.retentionDays': 30,
+  'downloads.directory': '',
   'security.appLockEnabled': false,
   'security.lockOnMinimize': false,
   'connectionTestStates.v1': {},

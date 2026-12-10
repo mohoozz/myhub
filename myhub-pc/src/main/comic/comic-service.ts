@@ -554,6 +554,7 @@ class ComicService {
       percent: Math.max(0, Math.min(1, Number(report.percent) || 0)),
       finished: report.finished === true
     })
+    broadcast('evt:progress-changed', { connId: report.connId, path })
   }
 
   /** 同目录下一本：漫画包 / epub 图集 / 已判定为漫画库的目录 */

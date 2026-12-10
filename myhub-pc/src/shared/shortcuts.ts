@@ -106,7 +106,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'browser.back', context: 'browser', combo: 'Alt+ArrowLeft', label: '后退' },
   { id: 'browser.forward', context: 'browser', combo: 'Alt+ArrowRight', label: '前进' },
   { id: 'browser.find', context: 'browser', combo: 'CmdOrCtrl+F', label: '页内查找' },
-  { id: 'browser.refresh', context: 'browser', combo: 'F5', label: '刷新' }
+  { id: 'browser.refresh', context: 'browser', combo: 'F5', label: '刷新' },
+  { id: 'browser.zoomIn', context: 'browser', combo: 'CmdOrCtrl+=', label: '页面放大' },
+  { id: 'browser.zoomOut', context: 'browser', combo: 'CmdOrCtrl+-', label: '页面缩小' },
+  { id: 'browser.zoomReset', context: 'browser', combo: 'CmdOrCtrl+0', label: '页面实际大小' }
 ]
 
 export interface KeyLike {

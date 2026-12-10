@@ -26,7 +26,10 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
-        input: { index: resolve('src/preload/index.ts') }
+        input: {
+          index: resolve('src/preload/index.ts'),
+          browser: resolve('src/preload/browser.ts')
+        }
       }
     }
   },

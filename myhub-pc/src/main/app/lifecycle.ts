@@ -8,6 +8,7 @@ import { installCrashHandlers, registerProcessGoneLogging } from '../utils/crash
 import { database } from '../db/database'
 import { settings } from '../settings/store'
 import { vault } from '../credentials/vault'
+import { appLock } from '../security/app-lock'
 import { connections } from '../services/connection-service'
 import { createHandlers } from '../ipc/handlers'
 import { registerHandlers } from '../ipc/with-invoke'
@@ -16,6 +17,7 @@ import { createMainWindow, focusMainWindow, getMainWindow } from '../window/main
 import { closeLoadingWindow, createLoadingWindow } from '../window/loading-window'
 import { registerAppProtocol } from './protocol'
 import { players } from '../player/player-service'
+import { browsers } from '../browser/browser-service'
 
 let quitting = false
 let lastFocusProbeAt = 0
@@ -99,6 +101,7 @@ export async function bootstrap(): Promise<void> {
   database.open(paths.databaseFile, logger)
   database.backup(paths.backupDir, logger)
   vault.init(database.connection, logger)
+  appLock.normalize()
   connections.init(paths.dirListingsDir)
 
   watchSettings()
@@ -106,6 +109,9 @@ export async function bootstrap(): Promise<void> {
 
   createMainWindow()
   players.bindWindow(getMainWindow)
+  // 浏览器内核在数据库就绪后启动：会话懒恢复 + 首次预置快捷入口
+  browsers.bindWindow(getMainWindow)
+  browsers.init()
 
   // 重启重判连接状态（浏览过程中不自动改判，见 PC-101）
   void connections.retestAll().catch((error) => {
@@ -118,6 +124,13 @@ export async function bootstrap(): Promise<void> {
   powerMonitor.on('resume', () => {
     logger.info('lifecycle', '系统从休眠唤醒，清除所有连接源的路由锁定')
     connections.invalidateRoutes()
+  })
+
+  // 锁屏即上锁（PC-505）：仅在启用应用锁且开启「锁定时上锁」时生效
+  powerMonitor.on('lock-screen', () => {
+    if (settings.get('security.appLockEnabled') && settings.get('security.lockOnMinimize')) {
+      broadcast('evt:app-lock', { locked: true })
+    }
   })
 
   app.on('browser-window-focus', () => {
@@ -145,6 +158,7 @@ export async function bootstrap(): Promise<void> {
     globalShortcut.unregisterAll()
     // 播放会话终止彻底：杀子进程 + 掐请求 + 注销代理会话（§4.1）
     void players.dispose()
+    browsers.flushSession()
     settings.flush()
     connections.dispose()
     database.close()

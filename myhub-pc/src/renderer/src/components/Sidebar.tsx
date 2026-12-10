@@ -56,18 +56,6 @@ export function Sidebar(): JSX.Element {
           <span className="nav-label">{item.label}</span>
         </button>
       ))}
-      <div className="spacer" />
-      <button
-        type="button"
-        className="profile"
-        onClick={() => navigate('settings')}
-        title={collapsed ? '本地账户' : undefined}
-      >
-        <span className="avatar">
-          <Icon name="user" size={14} />
-        </span>
-        <span className="profile-text">本地账户</span>
-      </button>
     </aside>
   )
 }

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CachePartition, CacheUsage } from '@shared/ipc'
+import type { AppStorageUsage, CachePartition, CacheUsage } from '@shared/ipc'
 import { getAppPaths } from '../app/paths'
 import { logger } from '../utils/logger'
 import { connections } from './connection-service'
@@ -55,12 +55,14 @@ function removeContents(dir: string): number {
   return freed
 }
 
-/** 缓存统计与清理（PC-504）：目录列表 / 缩略图 / 全部 */
+/** 缓存统计与清理（PC-504）：目录列表 / 缩略图 / 漫画页 / 小说缓存 / 全部 */
 class CacheService {
   usage(): CacheUsage {
     const paths = getAppPaths()
     const listings = connections.dirCache.usage()
     const thumbs = usageOf(paths.thumbnailsDir)
+    const comics = usageOf(join(paths.cacheDir, 'comics'))
+    const novels = usageOf(join(paths.cacheDir, 'novels'))
     const partitions = [
       {
         id: 'dirListings' as const,
@@ -68,7 +70,9 @@ class CacheService {
         bytes: listings.bytes,
         files: listings.files
       },
-      { id: 'thumbnails' as const, label: '封面缩略图', bytes: thumbs.bytes, files: thumbs.files }
+      { id: 'thumbnails' as const, label: '封面缩略图', bytes: thumbs.bytes, files: thumbs.files },
+      { id: 'comics' as const, label: '漫画页', bytes: comics.bytes, files: comics.files },
+      { id: 'novels' as const, label: '小说缓存', bytes: novels.bytes, files: novels.files }
     ]
     return {
       totalBytes: partitions.reduce((sum, part) => sum + part.bytes, 0),
@@ -85,8 +89,22 @@ class CacheService {
     if (partition === 'thumbnails' || partition === 'all') {
       freed += removeContents(paths.thumbnailsDir)
     }
+    if (partition === 'comics' || partition === 'all') {
+      freed += removeContents(join(paths.cacheDir, 'comics'))
+    }
+    if (partition === 'novels' || partition === 'all') {
+      freed += removeContents(join(paths.cacheDir, 'novels'))
+    }
     logger.info('cache', `清理缓存 ${partition}，释放 ${Math.round(freed / 1024)} KB`)
     return { freedBytes: freed }
+  }
+
+  /** 数据目录 + 缓存目录总量（PC-507 关于页） */
+  storageUsage(): AppStorageUsage {
+    const paths = getAppPaths()
+    const dataBytes = usageOf(paths.dataDir).bytes
+    const cacheBytes = usageOf(paths.cacheDir).bytes
+    return { dataBytes, cacheBytes, totalBytes: dataBytes + cacheBytes }
   }
 }
 

@@ -156,6 +156,17 @@ export function createMainWindow(): BrowserWindow {
     minHeight: MIN_HEIGHT,
     show: false,
     title: APP_NAME,
+    // 开发态窗口/任务栏图标（打包后由 electron-builder 写入 exe，无需此参数）
+    // Windows 用多尺寸 .ico，让系统按槽位挑合适的位图，避免小尺寸被拉伸发糊
+    ...(app.isPackaged
+      ? {}
+      : {
+          icon: join(
+            app.getAppPath(),
+            'build',
+            process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+          )
+        }),
     backgroundColor: dark ? '#000000' : '#FFFFFF',
     ...(isMac
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 12 } }
@@ -199,6 +210,10 @@ export function createMainWindow(): BrowserWindow {
 
   // 「最小化自动进迷你悬浮窗」：运行期修改立即生效（每次事件读取设置）
   win.on('minimize', () => {
+    // 应用锁开启「最小化上锁」时先上锁，返回窗口需重新验证
+    if (settings.get('security.appLockEnabled') && settings.get('security.lockOnMinimize')) {
+      broadcast('evt:app-lock', { locked: true })
+    }
     if (!settings.get('player.autoFloatOnMinimize')) return
     if (settings.get('security.lockOnMinimize')) return
     if (floating) return

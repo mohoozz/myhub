@@ -148,6 +148,32 @@ export interface ReadingProgress {
   updatedAt: number
 }
 
+/**
+ * 「正在阅读」列表项（PC-209）。
+ * 直接来自 readingProgress 行（含 fileSize/modTime 指纹），
+ * 渲染层无需再 stat 即可出封面与进度；后台静默校正由主进程负责。
+ */
+export interface ReadingProgressItem {
+  connectionID: string
+  connectionName: string
+  filePath: string
+  mediaType: MediaType
+  title: string
+  /** 已有封面地址（epub 等）；为 null 时由 files:cover 按指纹复用缩略图缓存 */
+  cover: string | null
+  percent: number
+  finished: boolean
+  updatedAt: number
+  fileSize: number
+  modTime: number
+  /** 视频 / 音频续播秒数 */
+  resumeAt?: number
+  /** 小说章序（0 基） */
+  chapterIndex?: number
+  /** 漫画页码（0 基） */
+  pageIndex?: number
+}
+
 export interface WindowBounds {
   x?: number
   y?: number
@@ -166,6 +192,14 @@ export interface AppInfo {
   cacheDir: string
   logsDir: string
   downloadsDir: string
+}
+
+/** 安全设置状态（PC-505）：PIN 与生物识别能力只暴露布尔值，绝不回传凭据本身 */
+export interface SecurityStatus {
+  appLockEnabled: boolean
+  hasPin: boolean
+  encryptionAvailable: boolean
+  biometricAvailable: boolean
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'

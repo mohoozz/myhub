@@ -22,6 +22,13 @@ describe('coerceSetting', () => {
   it('布尔值类型校验', () => {
     expect(coerceSetting('browse.showFeedEntry', true)).toBe(true)
     expect(coerceSetting('browse.showFeedEntry', 'yes')).toBeUndefined()
+    expect(coerceSetting('browse.openOnSingleClick', false)).toBe(false)
+    expect(coerceSetting('browse.openOnSingleClick', 1)).toBeUndefined()
+  })
+
+  it('下载目录只接受字符串', () => {
+    expect(coerceSetting('downloads.directory', 'D:/Downloads')).toBe('D:/Downloads')
+    expect(coerceSetting('downloads.directory', 42)).toBeUndefined()
   })
 
   it('窗口 bounds 非法回落 null', () => {
@@ -85,16 +92,24 @@ describe('SettingsStore', () => {
 
   it('导入导出快照剔除运行时键', () => {
     store.set('window.bounds', { width: 900, height: 600 })
+    store.set('security.appLockEnabled', true)
+    store.set('downloads.directory', 'D:/Downloads')
     const snapshot = store.exportSnapshot()
     expect('window.bounds' in snapshot).toBe(false)
+    expect('security.appLockEnabled' in snapshot).toBe(false)
+    expect('downloads.directory' in snapshot).toBe(false)
     expect(snapshot['browse.viewMode']).toBe('grid')
 
     const result = store.importSnapshot({
       'browse.viewMode': 'list',
+      'security.appLockEnabled': true,
+      'downloads.directory': 'E:/Other',
       'player.landscapePreferred': true,
       unknownKey: 1
     })
-    expect(result.skipped).toBe(2)
+    expect(result.skipped).toBe(4)
     expect(store.get('browse.viewMode')).toBe('list')
+    expect(store.get('security.appLockEnabled')).toBe(true)
+    expect(store.get('downloads.directory')).toBe('D:/Downloads')
   })
 })

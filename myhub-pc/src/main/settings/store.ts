@@ -13,7 +13,7 @@ import type { ConnectionTestState, SortPreference, WindowBounds } from '@shared/
 import type { AppLogger } from '../utils/logger'
 
 /** 已下线的偏好键：老配置文件里可能还留着，静默丢弃（不再提示「未知偏好键」） */
-const RETIRED_KEYS = new Set(['browse.openOnSingleClick'])
+const RETIRED_KEYS = new Set<string>([])
 
 const ENUMS: Partial<Record<SettingsKey, readonly string[]>> = {
   'app.themeMode': ['system', 'light', 'dark'],
@@ -260,7 +260,7 @@ export class SettingsStore {
     }
   }
 
-  /** 供配置导出使用：剔除运行时缓存型状态 */
+  /** 供配置导出使用：剔除运行时缓存型状态与不可迁移的本机安全/路径配置 */
   exportSnapshot(): Record<string, unknown> {
     const snapshot = this.getAll() as unknown as Record<string, unknown>
     delete snapshot['browser.session.tabs']
@@ -268,6 +268,11 @@ export class SettingsStore {
     delete snapshot['window.bounds']
     delete snapshot['window.miniBounds']
     delete snapshot['window.maximized']
+    delete snapshot['downloads.directory']
+    for (const key of Object.keys(snapshot)) {
+      // 应用锁状态与 PIN 不随配置迁移，避免导入后被无 PIN 的锁挡在门外
+      if (key.startsWith('security.')) delete snapshot[key]
+    }
     return snapshot
   }
 
@@ -287,6 +292,10 @@ export class SettingsStore {
         continue
       }
       const key = mapped ?? rawKey
+      if (key.startsWith('security.') || key === 'downloads.directory') {
+        skipped += 1
+        continue
+      }
       if (!isSettingsKey(key)) {
         skipped += 1
         continue

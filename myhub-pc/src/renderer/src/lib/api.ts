@@ -38,6 +38,9 @@ export const api = {
   get settings() {
     return bridge().settings
   },
+  get security() {
+    return bridge().security
+  },
   get connections() {
     return bridge().connections
   },
@@ -47,6 +50,9 @@ export const api = {
   get favorites() {
     return bridge().favorites
   },
+  get progress() {
+    return bridge().progress
+  },
   get novel() {
     return bridge().novel
   },
@@ -55,6 +61,9 @@ export const api = {
   },
   get player() {
     return bridge().player
+  },
+  get browser() {
+    return bridge().browser
   },
   on: ((channel, listener) => bridge().on(channel, listener)) as MyHubApi['on'],
   get platform() {

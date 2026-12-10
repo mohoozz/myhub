@@ -33,7 +33,7 @@ npm run dev        # electron-vite 开发模式（主进程热重载 + 渲染层
 | `npm run lint` | ESLint（含分层导入铁律） |
 | `npm test` / `npm run test:watch` | Vitest 单测 / 监听模式 |
 | `npm run test:coverage` | 单测 + 覆盖率门槛（`src/main` 纯函数 ≥ 70%） |
-| `npm run icons` | 生成 `build/icon.png` / `icon.ico` / `icon.icns` 占位图标 |
+| `npm run icons` | 由 `build/icon-source.png`（与 iOS 同源）生成 `build/icon.png` / `icon.ico` / `icon.icns` |
 | `npm run binaries` | 按清单下载 ffmpeg/ffprobe（LGPL）并校验 SHA256 |
 | `npm run licenses` | 许可门禁：ffmpeg 非 GPL + npm 依赖白名单 |
 | `npm run ci` | typecheck → lint → test+coverage → build → `electron-builder --dir` |

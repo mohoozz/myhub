@@ -155,7 +155,8 @@ class PlayerService {
     const limitBytes = Math.max(64, settings.get('cache.totalLimitMB')) * MB
     return new SegmentCache({
       root: join(getAppPaths().cacheDir, 'mediaSegments'),
-      totalLimitBytes: limitBytes
+      totalLimitBytes: limitBytes,
+      enabled: settings.get('cache.contentCachingEnabled')
     })
   }
 
@@ -999,6 +1000,11 @@ class PlayerService {
       fileSize: context.session.size,
       modTime: context.modTime,
       progress: { currentTime, duration, percent, finished }
+    })
+    // 「正在阅读」自动刷新（PC-209）：统一广播，渲染层防抖重取
+    broadcast('evt:progress-changed', {
+      connId: context.session.connId,
+      path: context.session.path
     })
   }
 

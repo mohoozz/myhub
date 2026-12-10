@@ -202,7 +202,10 @@ export function PlayerLayer(): JSX.Element | null {
     return () => document.removeEventListener('fullscreenchange', onChange)
   }, [])
 
-  // 滚轮音量：必须非 passive 才能阻止页面滚动
+  // 滚轮音量：必须非 passive 才能阻止页面滚动。
+  // 根节点只在有会话时渲染，首次挂载时 rootRef 还是空的，所以依赖会话存在性重新绑定，
+  // 否则监听永远挂不上（表现为「滚轮没反应」）。
+  const hasSession = session !== null
   useEffect(() => {
     const element = rootRef.current
     if (!element) return
@@ -210,12 +213,13 @@ export function PlayerLayer(): JSX.Element | null {
       const state = usePlayer.getState()
       if (!state.session || state.locked) return
       event.preventDefault()
+      // 单次滚动一格 = 5%（跟随设置里的音量步长，默认 0.05）
       const step = useApp.getState().settings['player.volumeStep'] || 0.05
       state.adjustVolume(event.deltaY < 0 ? step : -step)
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [hasSession])
 
   const beginFast = (): void => {
     const video = getVideoElement()

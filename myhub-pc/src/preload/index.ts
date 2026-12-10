@@ -34,7 +34,11 @@ const api: MyHubApi = {
     clearCache: (partition) => invoke('app:clearCache', { partition }),
     setThemePreference: (mode) => invoke('app:setThemePreference', { mode }),
     exportConfig: () => invoke('app:exportConfig'),
-    importConfig: () => invoke('app:importConfig')
+    importConfig: () => invoke('app:importConfig'),
+    storageUsage: () => invoke('app:storageUsage'),
+    licenses: () => invoke('app:licenses'),
+    openLicense: (path) => invoke('app:openLicense', { path }),
+    checkUpdates: () => invoke('app:checkUpdates')
   },
   logs: {
     tail: (limit) => invoke('logs:tail', limit === undefined ? {} : { limit }),
@@ -45,6 +49,14 @@ const api: MyHubApi = {
   settings: {
     getAll: () => invoke('settings:getAll'),
     set: (key, value) => invoke('settings:set', { key, value })
+  },
+  security: {
+    status: () => invoke('security:status'),
+    setPin: (pin) => invoke('security:setPin', { pin }),
+    disable: (pin) => invoke('security:disable', { pin }),
+    verify: (pin) => invoke('security:verify', { pin }),
+    verifyBiometric: () => invoke('security:verifyBiometric'),
+    lock: () => invoke('security:lock')
   },
   connections: {
     list: () => invoke('connections:list'),
@@ -133,6 +145,48 @@ const api: MyHubApi = {
     toggle: (connId, path, mediaType, size, isDir) =>
       invoke('favorites:toggle', { connId, path, mediaType, size, isDir }),
     remove: (id) => invoke('favorites:remove', { id })
+  },
+  progress: {
+    list: () => invoke('progress:list'),
+    remove: (items) => invoke('progress:remove', { items })
+  },
+  browser: {
+    getState: () => invoke('browser:getState'),
+    newTab: (options) => invoke('browser:newTab', options ?? {}),
+    closeTab: (id) => invoke('browser:closeTab', { id }),
+    activateTab: (id) => invoke('browser:activateTab', { id }),
+    reorderTabs: (ids) => invoke('browser:reorderTabs', { ids }),
+    reopenTab: () => invoke('browser:reopenTab'),
+    navigate: (url, id) => invoke('browser:navigate', id ? { url, id } : { url }),
+    back: (id) => invoke('browser:back', id ? { id } : {}),
+    forward: (id) => invoke('browser:forward', id ? { id } : {}),
+    reload: (id, bypassCache) =>
+      invoke('browser:reload', { ...(id ? { id } : {}), ...(bypassCache ? { bypassCache } : {}) }),
+    stop: (id) => invoke('browser:stop', id ? { id } : {}),
+    setLayout: (rect, pageVisible, overlay) =>
+      invoke('browser:setLayout', { rect, pageVisible, overlay }),
+    beginAddressEdit: () => invoke('browser:beginAddressEdit'),
+    endAddressEdit: () => invoke('browser:endAddressEdit'),
+    capture: (ids) => invoke('browser:capture', { ids }),
+    find: (text, forward, findNext) => invoke('browser:find', { text, forward, findNext }),
+    stopFind: () => invoke('browser:stopFind'),
+    zoom: (action) => invoke('browser:zoom', { action }),
+    openExternal: (url) => invoke('browser:openExternal', url ? { url } : {}),
+    showMenu: (x, y) => invoke('browser:showMenu', { x, y }),
+    clearData: (kind) => invoke('browser:clearData', { kind }),
+    bookmarks: (query) => invoke('browser:bookmarks', { query }),
+    addBookmark: () => invoke('browser:addBookmark'),
+    updateBookmark: (id, title, url) => invoke('browser:updateBookmark', { id, title, url }),
+    removeBookmark: (id) => invoke('browser:removeBookmark', { id }),
+    history: (query, limit) => invoke('browser:history', { query, limit }),
+    deleteHistory: (ids) => invoke('browser:deleteHistory', { ids }),
+    clearHistory: () => invoke('browser:clearHistory'),
+    shortcuts: () => invoke('browser:shortcuts'),
+    saveShortcut: (input) => invoke('browser:saveShortcut', input),
+    removeShortcut: (id) => invoke('browser:removeShortcut', { id }),
+    reorderShortcuts: (ids) => invoke('browser:reorderShortcuts', { ids }),
+    downloads: () => invoke('browser:downloads'),
+    downloadAction: (id, action) => invoke('browser:downloadAction', { id, action })
   },
   on<C extends IpcEventChannel>(
     channel: C,

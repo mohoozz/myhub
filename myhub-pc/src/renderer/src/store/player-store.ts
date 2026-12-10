@@ -679,7 +679,11 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         if (get().session?.engine === 'mpv') {
           void api.player.setFullscreen(false).catch(() => undefined)
         }
-        get().pokeChrome()
+        if (get().session && useApp.getState().settings['player.exitFullscreenToMini']) {
+          get().setMode('mini')
+        } else {
+          get().pokeChrome()
+        }
       }
     },
 
@@ -688,6 +692,9 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       set({ fullscreen: next })
       if (get().session?.engine === 'mpv') {
         void api.player.setFullscreen(next).catch(() => undefined)
+      }
+      if (!next && useApp.getState().settings['player.exitFullscreenToMini']) {
+        get().setMode('mini')
       }
     },
 

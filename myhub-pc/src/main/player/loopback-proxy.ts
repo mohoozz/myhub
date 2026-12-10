@@ -10,7 +10,6 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { connect } from 'node:net'
-import { once } from 'node:events'
 import { basename } from 'node:path'
 import type { CachedRangeReader } from './cached-range-reader'
 import type { AppLogger } from '../utils/logger'
@@ -78,6 +77,28 @@ function safeName(raw: string): string | null {
   if (!decoded || decoded.includes('/') || decoded.includes('\\')) return null
   if (decoded === '.' || decoded === '..' || basename(decoded) !== decoded) return null
   return decoded
+}
+
+/**
+ * 背压等待：写满缓冲后等 `drain`，连接中断 / 会话取消时立即返回。
+ *
+ * 不要用 `Promise.race([once(res,'drain'), once(res,'close')])`：落败那侧的 once
+ * 连同它注册的 error 监听会一直挂在 ServerResponse 上，长片反复卡顿就会攒出
+ * 「11 close/error listeners」告警。这里每次都成对摘除。
+ */
+export function waitDrain(res: ServerResponse, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || res.destroyed) return Promise.resolve()
+  return new Promise((resolve) => {
+    const done = (): void => {
+      res.off('drain', done)
+      res.off('close', done)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    res.on('drain', done)
+    res.on('close', done)
+    signal.addEventListener('abort', done, { once: true })
+  })
 }
 
 export class LoopbackProxy {
@@ -314,9 +335,7 @@ export class LoopbackProxy {
     try {
       for await (const chunk of session.reader.read(start, end)) {
         if (controller.signal.aborted) break
-        if (!res.write(chunk)) {
-          await Promise.race([once(res, 'drain'), once(res, 'close')])
-        }
+        if (!res.write(chunk)) await waitDrain(res, controller.signal)
       }
       res.end()
     } catch (error) {
@@ -363,9 +382,7 @@ export class LoopbackProxy {
       }
       for await (const chunk of remux.stream) {
         if (controller.signal.aborted) break
-        if (!res.write(chunk)) {
-          await Promise.race([once(res, 'drain'), once(res, 'close')])
-        }
+        if (!res.write(chunk)) await waitDrain(res, controller.signal)
       }
       res.end()
     } catch (error) {
@@ -374,6 +391,7 @@ export class LoopbackProxy {
       else res.destroy()
     } finally {
       res.off('close', cleanup)
+      req.off('aborted', cleanup)
       cleanup()
     }
   }

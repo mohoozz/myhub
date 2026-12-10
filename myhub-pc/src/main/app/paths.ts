@@ -1,6 +1,7 @@
 import { app } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { settings } from '../settings/store'
 export interface AppPaths {
   dataDir: string
   cacheDir: string
@@ -79,4 +80,20 @@ function resolveCacheDir(): string {
   } catch {
     return join(app.getPath('temp'), 'MyHub')
   }
+}
+
+/**
+ * 下载落盘目录（PC-504）：优先用户配置的自定义目录，失效时回退系统下载目录。
+ * 每次调用重新读取，设置改动无需重启即生效。
+ */
+export function getDownloadsDir(): string {
+  const custom = settings.get('downloads.directory')
+  if (custom) {
+    try {
+      if (statSync(custom).isDirectory()) return custom
+    } catch {
+      // 目录已被删除或无权限，回退默认目录
+    }
+  }
+  return app.getPath('downloads')
 }

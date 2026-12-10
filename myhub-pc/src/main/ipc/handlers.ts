@@ -1,4 +1,13 @@
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { createRequire } from 'node:module'
+import { basename, join } from 'node:path'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import type {
   ConnectionDraft,
@@ -10,11 +19,14 @@ import type {
 import type { PlayerProgress, PlayerReport } from '@shared/player'
 import type { NovelProgressReport } from '@shared/novel'
 import type { ComicProgressReport } from '@shared/comic'
+import type { BrowserLayout } from '@shared/browser'
+import type { AppStorageUsage, LicenseFile, UpdateCheckResult } from '@shared/ipc'
 import { SUPPORTED_CONNECTION_TYPES } from '@shared/constants'
 import { isSettingsKey } from '@shared/settings'
 import { logger } from '../utils/logger'
 import { settings } from '../settings/store'
-import { getAppPaths } from '../app/paths'
+import { getAppPaths, getDownloadsDir } from '../app/paths'
+import { appLock } from '../security/app-lock'
 import { connections } from '../services/connection-service'
 import { directories } from '../services/directory-service'
 import { cache } from '../services/cache-service'
@@ -25,6 +37,9 @@ import { comics } from '../comic/comic-service'
 import { images } from '../services/image-service'
 import { covers } from '../services/cover-service'
 import { favorites } from '../services/favorite-service'
+import { reading } from '../services/reading-service'
+import { browsers } from '../browser/browser-service'
+import { browserData } from '../services/browser-data-service'
 import { transfers } from '../utils/transfer'
 import { broadcast } from './events'
 import { players } from '../player/player-service'
@@ -118,8 +133,44 @@ function timestamp(): string {
   return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
 }
 
+interface UpdaterLike {
+  autoUpdater: {
+    autoDownload: boolean
+    checkForUpdates(): Promise<{ updateInfo?: { version?: string } } | null>
+  }
+}
+
 export function createHandlers(getWindow: () => BrowserWindow | null) {
   const paths = getAppPaths()
+
+  /** 只读枚举随包分发的第三方许可文件，供「关于」页逐个打开 */
+  const licenseCandidates = (): LicenseFile[] => {
+    const seen = new Set<string>()
+    const result: LicenseFile[] = []
+    const push = (path: string): void => {
+      if (!path || seen.has(path)) return
+      try {
+        const info = statSync(path)
+        if (!info.isFile()) return
+        seen.add(path)
+        result.push({ name: basename(path), path, bytes: info.size })
+      } catch {
+        // 文件未随包分发时忽略
+      }
+    }
+    const licenseDir = join(paths.resourcesDir, 'licenses')
+    try {
+      for (const name of readdirSync(licenseDir)) push(join(licenseDir, name))
+    } catch {
+      // 未附带 licenses 目录
+    }
+    push(join(process.resourcesPath, 'LICENSES.chromium.html'))
+    push(join(process.resourcesPath, 'LICENSE.electron.txt'))
+    push(join(process.resourcesPath, 'LICENSE'))
+    push(join(app.getAppPath(), 'node_modules', 'electron', 'dist', 'LICENSES.chromium.html'))
+    push(join(app.getAppPath(), 'node_modules', 'electron', 'dist', 'LICENSE'))
+    return result
+  }
 
   const requireString = (value: unknown, field: string): string => {
     if (typeof value !== 'string' || !value) throw new Error(`参数缺失：${field}`)
@@ -137,7 +188,7 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
       dataDir: paths.dataDir,
       cacheDir: paths.cacheDir,
       logsDir: paths.logsDir,
-      downloadsDir: paths.downloadsDir
+      downloadsDir: getDownloadsDir()
     }),
 
     'app:closeWindow': () => {
@@ -175,8 +226,13 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
 
     'app:cacheUsage': () => cache.usage(),
 
-    'app:clearCache': ({ partition }: { partition: 'dirListings' | 'thumbnails' | 'all' }) => {
-      if (partition !== 'dirListings' && partition !== 'thumbnails' && partition !== 'all') {
+    'app:clearCache': ({
+      partition
+    }: {
+      partition: 'dirListings' | 'thumbnails' | 'comics' | 'novels' | 'all'
+    }) => {
+      const allowed = ['dirListings', 'thumbnails', 'comics', 'novels', 'all']
+      if (!allowed.includes(partition)) {
         throw new Error('未知缓存分区')
       }
       return cache.clear(partition)
@@ -227,6 +283,55 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
       return counts
     },
 
+    'app:storageUsage': (): AppStorageUsage => cache.storageUsage(),
+
+    'app:licenses': (): LicenseFile[] => licenseCandidates(),
+
+    'app:openLicense': async ({ path }: { path: string }) => {
+      const target = requireString(path, 'path')
+      if (!licenseCandidates().some((file) => file.path === target)) {
+        throw new Error('未授权的许可文件')
+      }
+      const message = await shell.openPath(target)
+      if (message) throw new Error(message)
+    },
+
+    'app:checkUpdates': async (): Promise<UpdateCheckResult> => {
+      const currentVersion = app.getVersion()
+      try {
+        // 可选依赖：未安装 electron-updater 时保持「手动下载」路径，不阻塞关于页
+        const nodeRequire = createRequire(join(app.getAppPath(), 'package.json'))
+        const updater = nodeRequire('electron-updater') as UpdaterLike
+        updater.autoUpdater.autoDownload = false
+        const result = await updater.autoUpdater.checkForUpdates()
+        const latestVersion = result?.updateInfo?.version
+        if (latestVersion && latestVersion !== currentVersion) {
+          return {
+            status: 'available',
+            currentVersion,
+            latestVersion,
+            message: `发现新版本 ${latestVersion}`
+          }
+        }
+        return {
+          status: 'latest',
+          currentVersion,
+          ...(latestVersion ? { latestVersion } : {}),
+          message: '当前已是最新版本'
+        }
+      } catch (error) {
+        logger.warn(
+          'update',
+          `检查更新不可用：${error instanceof Error ? error.message : String(error)}`
+        )
+        return {
+          status: 'unsupported',
+          currentVersion,
+          message: '当前构建未配置更新源，请手动下载新版本'
+        }
+      }
+    },
+
     'logs:tail': ({ limit }: { limit?: number } = {}) => {
       const safeLimit = Math.min(Math.max(Number(limit) || 400, 1), 5000)
       return logger.tail(safeLimit)
@@ -271,6 +376,22 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
     'settings:set': ({ key, value }: { key: string; value: unknown }) => {
       if (!isSettingsKey(key)) throw new Error(`未知偏好键：${key}`)
       settings.set(key, value)
+    },
+
+    'security:status': () => appLock.status(),
+
+    'security:setPin': ({ pin }: { pin: string }) => appLock.setPin(requireString(pin, 'pin')),
+
+    'security:disable': ({ pin }: { pin: string }) => appLock.disable(requireString(pin, 'pin')),
+
+    'security:verify': ({ pin }: { pin: string }) => ({
+      ok: appLock.verify(requireString(pin, 'pin'))
+    }),
+
+    'security:verifyBiometric': () => appLock.verifyBiometric(),
+
+    'security:lock': () => {
+      broadcast('evt:app-lock', { locked: true })
     },
 
     'connections:list': () => connections.list(),
@@ -683,7 +804,183 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
         isDir === true
       ),
 
-    'favorites:remove': ({ id }: { id: string }) => favorites.remove(requireString(id, 'id'))
+    'favorites:remove': ({ id }: { id: string }) => favorites.remove(requireString(id, 'id')),
+
+    'progress:list': () => reading.list(),
+
+    'progress:remove': ({ items }: { items: Array<{ connId: string; path: string }> }) => {
+      if (!Array.isArray(items)) throw new Error('参数缺失：items')
+      return reading.remove(
+        items.map((item) => ({
+          connId: requireString(item?.connId, 'connId'),
+          path: requireString(item?.path, 'path')
+        }))
+      )
+    },
+
+    // ============ 内置浏览器（PC-401 ~ PC-404） ============
+
+    'browser:getState': () => browsers.state(),
+
+    'browser:newTab': (options: { url?: string; incognito?: boolean; foreground?: boolean } = {}) =>
+      browsers.newTab({
+        ...(typeof options?.url === 'string' ? { url: options.url } : {}),
+        incognito: options?.incognito === true,
+        foreground: options?.foreground !== false
+      }),
+
+    'browser:closeTab': ({ id }: { id: string }) => browsers.closeTab(requireString(id, 'id')),
+
+    'browser:activateTab': ({ id }: { id: string }) =>
+      browsers.activateTab(requireString(id, 'id')),
+
+    'browser:reorderTabs': ({ ids }: { ids: string[] }) =>
+      browsers.reorderTabs(requireStringArray(ids, 'ids')),
+
+    'browser:reopenTab': () => browsers.reopenClosedTab(),
+
+    'browser:navigate': ({ url, id }: { id?: string; url: string }) => {
+      browsers.navigate(requireString(url, 'url'), id || undefined)
+    },
+
+    'browser:back': ({ id }: { id?: string } = {}) => {
+      browsers.back(id || undefined)
+    },
+
+    'browser:forward': ({ id }: { id?: string } = {}) => {
+      browsers.forward(id || undefined)
+    },
+
+    'browser:reload': ({ id, bypassCache }: { id?: string; bypassCache?: boolean } = {}) => {
+      browsers.reload(id || undefined, bypassCache === true)
+    },
+
+    'browser:stop': ({ id }: { id?: string } = {}) => {
+      browsers.stop(id || undefined)
+    },
+
+    'browser:setLayout': ({
+      rect,
+      pageVisible,
+      overlay
+    }: {
+      rect: BrowserLayout
+      pageVisible: boolean
+      overlay: boolean
+    }) => {
+      browsers.setLayout(
+        rect ?? { x: 0, y: 0, width: 0, height: 0 },
+        pageVisible === true,
+        overlay === true
+      )
+    },
+
+    'browser:beginAddressEdit': () => browsers.beginAddressEdit(),
+
+    'browser:endAddressEdit': () => {
+      browsers.endAddressEdit()
+    },
+
+    'browser:capture': ({ ids }: { ids: string[] }) =>
+      browsers.capture(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []),
+
+    'browser:find': ({
+      text,
+      forward,
+      findNext
+    }: {
+      text: string
+      forward?: boolean
+      findNext?: boolean
+    }) => {
+      browsers.find(String(text ?? ''), forward !== false, findNext === true)
+    },
+
+    'browser:stopFind': () => {
+      browsers.stopFind()
+    },
+
+    'browser:zoom': ({ action }: { action: 'in' | 'out' | 'reset' }) => browsers.zoom(action),
+
+    'browser:openExternal': ({ url }: { url?: string } = {}) => {
+      browsers.openExternal(url || undefined)
+    },
+
+    'browser:showMenu': ({ x, y }: { x: number; y: number }) => {
+      browsers.showMenu(Number(x) || 0, Number(y) || 0)
+    },
+
+    'browser:clearData': ({ kind }: { kind: 'cache' | 'cookies' | 'history' | 'all' }) =>
+      browsers.clearData(kind),
+
+    'browser:bookmarks': ({ query }: { query?: string } = {}) => browserData.bookmarks(query),
+
+    'browser:addBookmark': () => {
+      const state = browsers.state()
+      const active = state.tabs.find((tab) => tab.id === state.activeId)
+      if (!active || !active.url) throw new Error('当前页面不可收藏')
+      const record = browserData.addBookmark({
+        title: active.title || active.url,
+        url: active.url,
+        favicon: active.favicon
+      })
+      browsers.emit()
+      return record
+    },
+
+    'browser:updateBookmark': ({ id, title, url }: { id: string; title: string; url: string }) => {
+      browserData.updateBookmark(
+        requireString(id, 'id'),
+        typeof title === 'string' ? title : '',
+        requireString(url, 'url')
+      )
+    },
+
+    'browser:removeBookmark': ({ id }: { id: string }) => {
+      browserData.removeBookmark(requireString(id, 'id'))
+      browsers.emit()
+    },
+
+    'browser:history': ({ query, limit }: { query?: string; limit?: number } = {}) =>
+      browserData.history(query, limit === undefined ? undefined : Number(limit) || 800),
+
+    'browser:deleteHistory': ({ ids }: { ids: number[] }) => {
+      if (!Array.isArray(ids)) throw new Error('参数缺失：ids')
+      browserData.deleteHistory(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id)))
+    },
+
+    'browser:clearHistory': () => {
+      browserData.clearHistory()
+    },
+
+    'browser:shortcuts': () => {
+      // 冷启动时数据库可能晚于首次请求就绪，这里补一次预置（已预置则零开销）
+      browserData.seedShortcuts()
+      return browserData.shortcuts()
+    },
+
+    'browser:saveShortcut': ({ id, title, url }: { id?: string; title: string; url: string }) =>
+      browserData.saveShortcut({
+        ...(id ? { id: requireString(id, 'id') } : {}),
+        title: typeof title === 'string' ? title : '',
+        url: requireString(url, 'url')
+      }),
+
+    'browser:removeShortcut': ({ id }: { id: string }) =>
+      browserData.removeShortcut(requireString(id, 'id')),
+
+    'browser:reorderShortcuts': ({ ids }: { ids: string[] }) =>
+      browserData.reorderShortcuts(requireStringArray(ids, 'ids')),
+
+    'browser:downloads': () => browsers.downloads(),
+
+    'browser:downloadAction': ({
+      id,
+      action
+    }: {
+      id: string
+      action: 'cancel' | 'open' | 'reveal' | 'remove'
+    }) => browsers.downloadAction(requireString(id, 'id'), action)
   }
 }
 

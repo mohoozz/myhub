@@ -43,38 +43,54 @@ export function progressByDir(
 }
 
 export interface ProgressRowFull {
+  connectionID: string
   filePath: string
   mediaType: string
   title: string
+  cover: string | null
   percent: number
   finished: boolean
   updatedAt: number
+  fileSize: number
+  modTime: number
+  progressJSON: string
 }
 
 interface RawProgressRow {
+  connectionID: string
   filePath: string
   mediaType: string
   title: string
+  cover: string | null
   percent: number
   finished: number
   updatedAt: number
+  fileSize: number
+  modTime: number
+  progressJSON: string
 }
 
-/** 「正在阅读」列表（M3 使用，此处提供读取入口以便属性面板复用） */
+/** 「正在阅读」列表（PC-209）：一次查全所需字段，指纹直接取库内行 */
 export function recentProgress(db: SqlDatabase, limit = 200): ProgressRowFull[] {
   const rows = db
     .prepare(
-      `SELECT filePath, mediaType, title, percent, finished, updatedAt
+      `SELECT connectionID, filePath, mediaType, title, cover, percent, finished,
+              updatedAt, fileSize, modTime, progressJSON
        FROM readingProgress ORDER BY updatedAt DESC LIMIT ?`
     )
     .all<RawProgressRow>(limit)
   return rows.map((row) => ({
+    connectionID: row.connectionID,
     filePath: row.filePath,
     mediaType: row.mediaType,
     title: row.title,
+    cover: row.cover,
     percent: row.percent,
     finished: row.finished === 1,
-    updatedAt: row.updatedAt
+    updatedAt: row.updatedAt,
+    fileSize: row.fileSize,
+    modTime: row.modTime,
+    progressJSON: row.progressJSON
   }))
 }
 
@@ -85,19 +101,51 @@ export function progressOf(
 ): ProgressRowFull | null {
   const row = db
     .prepare(
-      `SELECT filePath, mediaType, title, percent, finished, updatedAt
+      `SELECT connectionID, filePath, mediaType, title, cover, percent, finished,
+              updatedAt, fileSize, modTime, progressJSON
        FROM readingProgress WHERE connectionID = ? AND filePath = ?`
     )
     .get<RawProgressRow>(connectionID, filePath)
   if (!row) return null
   return {
+    connectionID: row.connectionID,
     filePath: row.filePath,
     mediaType: row.mediaType,
     title: row.title,
+    cover: row.cover,
     percent: row.percent,
     finished: row.finished === 1,
-    updatedAt: row.updatedAt
+    updatedAt: row.updatedAt,
+    fileSize: row.fileSize,
+    modTime: row.modTime,
+    progressJSON: row.progressJSON
   }
+}
+
+/** 删除单条阅读记录（只清进度；批量删除由调用方逐条调用） */
+export function deleteProgressRecord(
+  db: SqlDatabase,
+  connectionID: string,
+  filePath: string
+): number {
+  return db
+    .prepare('DELETE FROM readingProgress WHERE connectionID = ? AND filePath = ?')
+    .run(connectionID, filePath).changes
+}
+
+/** 静默校正：外部改动后刷新指纹（不改百分比与锚点） */
+export function updateProgressStat(
+  db: SqlDatabase,
+  connectionID: string,
+  filePath: string,
+  fileSize: number,
+  modTime: number
+): number {
+  return db
+    .prepare(
+      'UPDATE readingProgress SET fileSize = ?, modTime = ? WHERE connectionID = ? AND filePath = ?'
+    )
+    .run(fileSize, modTime, connectionID, filePath).changes
 }
 
 /** 删除/移动后同步阅读记录：目录场景按前缀一并改写（PC-106） */

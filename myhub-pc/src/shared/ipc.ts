@@ -26,6 +26,17 @@ import type {
   ComicThumbResult
 } from './comic'
 import type {
+  BrowserBookmark,
+  BrowserCapture,
+  BrowserCommand,
+  BrowserDownload,
+  BrowserFindState,
+  BrowserHistoryItem,
+  BrowserLayout,
+  BrowserShortcut,
+  BrowserState
+} from './browser'
+import type {
   AppInfo,
   ConnectionDraft,
   ConnectionTestState,
@@ -39,6 +50,8 @@ import type {
   ImagePreview,
   LogEntry,
   MediaType,
+  ReadingProgressItem,
+  SecurityStatus,
   SortPreference,
   StatResult,
   TextChunk,
@@ -47,7 +60,7 @@ import type {
   TrashEntry
 } from './types'
 
-export type CachePartition = 'dirListings' | 'thumbnails' | 'all'
+export type CachePartition = 'dirListings' | 'thumbnails' | 'comics' | 'novels' | 'all'
 
 export interface CachePartitionUsage {
   id: CachePartition
@@ -59,6 +72,28 @@ export interface CachePartitionUsage {
 export interface CacheUsage {
   totalBytes: number
   partitions: CachePartitionUsage[]
+}
+
+/** 数据目录 + 缓存目录占用（PC-507 关于页） */
+export interface AppStorageUsage {
+  dataBytes: number
+  cacheBytes: number
+  totalBytes: number
+}
+
+/** 可打开的第三方许可文件（PC-507） */
+export interface LicenseFile {
+  name: string
+  path: string
+  bytes: number
+}
+
+/** 检查更新结果（PC-507）：未配置 electron-updater 时优雅降级为 unsupported */
+export interface UpdateCheckResult {
+  status: 'latest' | 'available' | 'unsupported' | 'error'
+  currentVersion: string
+  latestVersion?: string
+  message: string
 }
 
 export type IpcErrorCode =
@@ -99,6 +134,10 @@ export interface IpcRequests {
     req: void
     res: { added: number; updated: number; skipped: number } | null
   }
+  'app:storageUsage': { req: void; res: AppStorageUsage }
+  'app:licenses': { req: void; res: LicenseFile[] }
+  'app:openLicense': { req: { path: string }; res: void }
+  'app:checkUpdates': { req: void; res: UpdateCheckResult }
 
   'logs:tail': { req: { limit?: number }; res: { path: string; lines: string[] } }
   'logs:clear': { req: void; res: void }
@@ -110,6 +149,18 @@ export interface IpcRequests {
 
   'settings:getAll': { req: void; res: SettingsSnapshot }
   'settings:set': { req: { key: SettingsKey; value: unknown }; res: void }
+
+  'security:status': { req: void; res: SecurityStatus }
+  /** 设置新 PIN 并启用应用锁（仅未启用时允许） */
+  'security:setPin': { req: { pin: string }; res: SecurityStatus }
+  /** 验证 PIN 后关闭应用锁并清除 PIN */
+  'security:disable': { req: { pin: string }; res: SecurityStatus }
+  /** 解锁验证：错误 PIN 返回 ok=false，不视为 IPC 异常 */
+  'security:verify': { req: { pin: string }; res: { ok: boolean } }
+  /** macOS Touch ID / Windows 未支持时返回 ok=false */
+  'security:verifyBiometric': { req: void; res: { ok: boolean; message?: string } }
+  /** 主动上锁（主进程广播 evt:app-lock） */
+  'security:lock': { req: void; res: void }
 
   'connections:list': { req: void; res: ConnectionView[] }
   'connections:save': { req: ConnectionDraft; res: ConnectionView }
@@ -272,6 +323,71 @@ export interface IpcRequests {
     res: { favorited: boolean }
   }
   'favorites:remove': { req: { id: string }; res: void }
+
+  /** 「正在阅读」列表（PC-209）：指纹来自库内行，无需先 stat */
+  'progress:list': { req: void; res: ReadingProgressItem[] }
+  /** 删除阅读记录（只清进度，不动源文件） */
+  'progress:remove': {
+    req: { items: Array<{ connId: string; path: string }> }
+    res: { removed: number }
+  }
+
+  'browser:getState': { req: void; res: BrowserState }
+  'browser:newTab': {
+    req: { url?: string; incognito?: boolean; foreground?: boolean }
+    res: BrowserState
+  }
+  'browser:closeTab': { req: { id: string }; res: BrowserState }
+  'browser:activateTab': { req: { id: string }; res: BrowserState }
+  'browser:reorderTabs': { req: { ids: string[] }; res: BrowserState }
+  'browser:reopenTab': { req: void; res: BrowserState }
+  'browser:navigate': { req: { id?: string; url: string }; res: void }
+  'browser:back': { req: { id?: string }; res: void }
+  'browser:forward': { req: { id?: string }; res: void }
+  'browser:reload': { req: { id?: string; bypassCache?: boolean }; res: void }
+  'browser:stop': { req: { id?: string }; res: void }
+  /** 原生视图矩形同步（DIP）+ 整页可见/浮层遮挡开关 */
+  'browser:setLayout': {
+    req: { rect: BrowserLayout; pageVisible: boolean; overlay: boolean }
+    res: void
+  }
+  /** 进入地址栏编辑态：先抓一帧快照再隐藏原生视图（10% 遮罩下的页面残影） */
+  'browser:beginAddressEdit': { req: void; res: BrowserCapture | null }
+  'browser:endAddressEdit': { req: void; res: void }
+  /** 标签网格缩略图（无痕 / 起始页 / 未建视图返回 null） */
+  'browser:capture': {
+    req: { ids: string[] }
+    res: Record<string, BrowserCapture | null>
+  }
+  'browser:find': { req: { text: string; forward?: boolean; findNext?: boolean }; res: void }
+  'browser:stopFind': { req: void; res: void }
+  'browser:zoom': { req: { action: 'in' | 'out' | 'reset' }; res: { factor: number } }
+  'browser:openExternal': { req: { url?: string }; res: void }
+  'browser:showMenu': { req: { x: number; y: number }; res: void }
+  'browser:clearData': { req: { kind: 'cache' | 'cookies' | 'history' | 'all' }; res: void }
+
+  'browser:bookmarks': { req: { query?: string }; res: BrowserBookmark[] }
+  'browser:addBookmark': { req: void; res: BrowserBookmark }
+  'browser:updateBookmark': {
+    req: { id: string; title: string; url: string }
+    res: void
+  }
+  'browser:removeBookmark': { req: { id: string }; res: void }
+  'browser:history': { req: { query?: string; limit?: number }; res: BrowserHistoryItem[] }
+  'browser:deleteHistory': { req: { ids: number[] }; res: void }
+  'browser:clearHistory': { req: void; res: void }
+  'browser:shortcuts': { req: void; res: BrowserShortcut[] }
+  'browser:saveShortcut': {
+    req: { id?: string; title: string; url: string }
+    res: BrowserShortcut[]
+  }
+  'browser:removeShortcut': { req: { id: string }; res: BrowserShortcut[] }
+  'browser:reorderShortcuts': { req: { ids: string[] }; res: BrowserShortcut[] }
+  'browser:downloads': { req: void; res: BrowserDownload[] }
+  'browser:downloadAction': {
+    req: { id: string; action: 'cancel' | 'open' | 'reveal' | 'remove' }
+    res: BrowserDownload[]
+  }
 }
 
 export type IpcRequestChannel = keyof IpcRequests
@@ -281,10 +397,14 @@ export type IpcResponseOf<C extends IpcRequestChannel> = IpcRequests[C]['res']
 export interface IpcEvents {
   'evt:theme-changed': { dark: boolean }
   'evt:settings-changed': { key: SettingsKey; value: unknown }
+  /** 应用锁上锁（最小化 / 锁屏 / 手动） */
+  'evt:app-lock': { locked: boolean }
   'evt:connections-changed': ConnectionView[]
   'evt:connection-test': { id: string; state: ConnectionTestState }
   'evt:dir-updated': DirListing
   'evt:favorites-changed': FavoriteItem[]
+  /** 阅读进度写入 / 记录删除 / 文件改名移动后的统一通知（渲染层防抖重取列表） */
+  'evt:progress-changed': { connId?: string; path?: string }
   'evt:transfer': TransferState
   'evt:navigate': { page: string; payload?: unknown }
   'evt:command': { command: 'close-tab' | 'window-close' | 'browse-back' }
@@ -303,6 +423,14 @@ export interface IpcEvents {
     percent: number
     message?: string
   }
+  /** 内置浏览器标签状态（标题 / URL / 加载 / 前进后退可用性） */
+  'evt:browser-state': BrowserState
+  'evt:browser-find': BrowserFindState
+  /** 网页内滚动（由浏览器页专用 preload 上报，驱动工具栏收起） */
+  'evt:browser-scroll': { id: string; dy: number }
+  'evt:browser-downloads': BrowserDownload[]
+  /** 网页内快捷键 / 原生菜单需要渲染层配合的动作 */
+  'evt:browser-command': { command: BrowserCommand }
 }
 
 export type IpcEventChannel = keyof IpcEvents
@@ -320,12 +448,22 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'app:setThemePreference',
   'app:exportConfig',
   'app:importConfig',
+  'app:storageUsage',
+  'app:licenses',
+  'app:openLicense',
+  'app:checkUpdates',
   'logs:tail',
   'logs:clear',
   'logs:export',
   'logs:report',
   'settings:getAll',
   'settings:set',
+  'security:status',
+  'security:setPin',
+  'security:disable',
+  'security:verify',
+  'security:verifyBiometric',
+  'security:lock',
   'connections:list',
   'connections:save',
   'connections:delete',
@@ -394,12 +532,49 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'player:overlayInteractive',
   'favorites:list',
   'favorites:toggle',
-  'favorites:remove'
+  'favorites:remove',
+  'progress:list',
+  'progress:remove',
+  'browser:getState',
+  'browser:newTab',
+  'browser:closeTab',
+  'browser:activateTab',
+  'browser:reorderTabs',
+  'browser:reopenTab',
+  'browser:navigate',
+  'browser:back',
+  'browser:forward',
+  'browser:reload',
+  'browser:stop',
+  'browser:setLayout',
+  'browser:beginAddressEdit',
+  'browser:endAddressEdit',
+  'browser:capture',
+  'browser:find',
+  'browser:stopFind',
+  'browser:zoom',
+  'browser:openExternal',
+  'browser:showMenu',
+  'browser:clearData',
+  'browser:bookmarks',
+  'browser:addBookmark',
+  'browser:updateBookmark',
+  'browser:removeBookmark',
+  'browser:history',
+  'browser:deleteHistory',
+  'browser:clearHistory',
+  'browser:shortcuts',
+  'browser:saveShortcut',
+  'browser:removeShortcut',
+  'browser:reorderShortcuts',
+  'browser:downloads',
+  'browser:downloadAction'
 ]
 
 export const IPC_EVENT_CHANNELS: readonly IpcEventChannel[] = [
   'evt:theme-changed',
   'evt:settings-changed',
+  'evt:app-lock',
   'evt:connections-changed',
   'evt:connection-test',
   'evt:dir-updated',
@@ -413,7 +588,13 @@ export const IPC_EVENT_CHANNELS: readonly IpcEventChannel[] = [
   'evt:player-state',
   'evt:player-float',
   'evt:player-fullscreen',
-  'evt:comic-progress'
+  'evt:comic-progress',
+  'evt:progress-changed',
+  'evt:browser-state',
+  'evt:browser-find',
+  'evt:browser-scroll',
+  'evt:browser-downloads',
+  'evt:browser-command'
 ]
 
 /** main 侧处理器签名：请求 → 业务结果（抛错由 withInvoke 统一转 IpcOutcome） */
@@ -439,6 +620,10 @@ export interface MyHubApi {
     setThemePreference(mode: 'system' | 'light' | 'dark'): Promise<IpcOutcome<void>>
     exportConfig(): Promise<IpcOutcome<{ path: string | null }>>
     importConfig(): Promise<IpcOutcome<{ added: number; updated: number; skipped: number } | null>>
+    storageUsage(): Promise<IpcOutcome<AppStorageUsage>>
+    licenses(): Promise<IpcOutcome<LicenseFile[]>>
+    openLicense(path: string): Promise<IpcOutcome<void>>
+    checkUpdates(): Promise<IpcOutcome<UpdateCheckResult>>
   }
   logs: {
     tail(limit?: number): Promise<IpcOutcome<{ path: string; lines: string[] }>>
@@ -454,6 +639,14 @@ export interface MyHubApi {
   settings: {
     getAll(): Promise<IpcOutcome<SettingsSnapshot>>
     set(key: SettingsKey, value: unknown): Promise<IpcOutcome<void>>
+  }
+  security: {
+    status(): Promise<IpcOutcome<SecurityStatus>>
+    setPin(pin: string): Promise<IpcOutcome<SecurityStatus>>
+    disable(pin: string): Promise<IpcOutcome<SecurityStatus>>
+    verify(pin: string): Promise<IpcOutcome<{ ok: boolean }>>
+    verifyBiometric(): Promise<IpcOutcome<{ ok: boolean; message?: string }>>
+    lock(): Promise<IpcOutcome<void>>
   }
   connections: {
     list(): Promise<IpcOutcome<ConnectionView[]>>
@@ -587,6 +780,61 @@ export interface MyHubApi {
       isDir: boolean
     ): Promise<IpcOutcome<{ favorited: boolean }>>
     remove(id: string): Promise<IpcOutcome<void>>
+  }
+  progress: {
+    list(): Promise<IpcOutcome<ReadingProgressItem[]>>
+    remove(items: Array<{ connId: string; path: string }>): Promise<IpcOutcome<{ removed: number }>>
+  }
+  browser: {
+    getState(): Promise<IpcOutcome<BrowserState>>
+    newTab(options?: {
+      url?: string
+      incognito?: boolean
+      foreground?: boolean
+    }): Promise<IpcOutcome<BrowserState>>
+    closeTab(id: string): Promise<IpcOutcome<BrowserState>>
+    activateTab(id: string): Promise<IpcOutcome<BrowserState>>
+    reorderTabs(ids: string[]): Promise<IpcOutcome<BrowserState>>
+    reopenTab(): Promise<IpcOutcome<BrowserState>>
+    navigate(url: string, id?: string): Promise<IpcOutcome<void>>
+    back(id?: string): Promise<IpcOutcome<void>>
+    forward(id?: string): Promise<IpcOutcome<void>>
+    reload(id?: string, bypassCache?: boolean): Promise<IpcOutcome<void>>
+    stop(id?: string): Promise<IpcOutcome<void>>
+    setLayout(
+      rect: BrowserLayout,
+      pageVisible: boolean,
+      overlay: boolean
+    ): Promise<IpcOutcome<void>>
+    beginAddressEdit(): Promise<IpcOutcome<BrowserCapture | null>>
+    endAddressEdit(): Promise<IpcOutcome<void>>
+    capture(ids: string[]): Promise<IpcOutcome<Record<string, BrowserCapture | null>>>
+    find(text: string, forward?: boolean, findNext?: boolean): Promise<IpcOutcome<void>>
+    stopFind(): Promise<IpcOutcome<void>>
+    zoom(action: 'in' | 'out' | 'reset'): Promise<IpcOutcome<{ factor: number }>>
+    openExternal(url?: string): Promise<IpcOutcome<void>>
+    showMenu(x: number, y: number): Promise<IpcOutcome<void>>
+    clearData(kind: 'cache' | 'cookies' | 'history' | 'all'): Promise<IpcOutcome<void>>
+    bookmarks(query?: string): Promise<IpcOutcome<BrowserBookmark[]>>
+    addBookmark(): Promise<IpcOutcome<BrowserBookmark>>
+    updateBookmark(id: string, title: string, url: string): Promise<IpcOutcome<void>>
+    removeBookmark(id: string): Promise<IpcOutcome<void>>
+    history(query?: string, limit?: number): Promise<IpcOutcome<BrowserHistoryItem[]>>
+    deleteHistory(ids: number[]): Promise<IpcOutcome<void>>
+    clearHistory(): Promise<IpcOutcome<void>>
+    shortcuts(): Promise<IpcOutcome<BrowserShortcut[]>>
+    saveShortcut(input: {
+      id?: string
+      title: string
+      url: string
+    }): Promise<IpcOutcome<BrowserShortcut[]>>
+    removeShortcut(id: string): Promise<IpcOutcome<BrowserShortcut[]>>
+    reorderShortcuts(ids: string[]): Promise<IpcOutcome<BrowserShortcut[]>>
+    downloads(): Promise<IpcOutcome<BrowserDownload[]>>
+    downloadAction(
+      id: string,
+      action: 'cancel' | 'open' | 'reveal' | 'remove'
+    ): Promise<IpcOutcome<BrowserDownload[]>>
   }
   on<C extends IpcEventChannel>(channel: C, listener: (payload: IpcEventOf<C>) => void): () => void
   platform: {

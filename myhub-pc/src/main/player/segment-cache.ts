@@ -14,6 +14,8 @@ export interface SegmentCacheOptions {
   totalLimitBytes: number
   /** 单文件上限（默认 total / 4） */
   perFileLimitBytes?: number
+  /** 内容缓存本地化开关关闭时只读不写（PC-504） */
+  enabled?: boolean
 }
 
 interface Entry {
@@ -29,6 +31,7 @@ export class SegmentCache {
   private readonly root: string
   private readonly totalLimit: number
   private readonly perFileLimit: number
+  private readonly enabled: boolean
   private readonly entries = new Map<string, Entry>()
   private loaded = false
   private loading: Promise<void> | null = null
@@ -42,7 +45,9 @@ export class SegmentCache {
       16 * 1024 * 1024,
       options.perFileLimitBytes ?? Math.floor(this.totalLimit / 4)
     )
-    mkdirSync(this.root, { recursive: true })
+    const enabled = options.enabled !== false
+    this.enabled = enabled
+    if (enabled) mkdirSync(this.root, { recursive: true })
   }
 
   private fileOf(key: string, index: number): string {
@@ -83,6 +88,7 @@ export class SegmentCache {
   }
 
   async get(key: string, index: number): Promise<Buffer | null> {
+    if (!this.enabled) return null
     await this.ensureLoaded()
     const file = this.fileOf(key, index)
     const entry = this.entries.get(join(key, `seg-${index}.bin`))
@@ -98,10 +104,11 @@ export class SegmentCache {
   }
 
   has(key: string, index: number): boolean {
-    return existsSync(this.fileOf(key, index))
+    return this.enabled && existsSync(this.fileOf(key, index))
   }
 
   async put(key: string, index: number, bytes: Uint8Array): Promise<void> {
+    if (!this.enabled) return
     await this.ensureLoaded()
     const relative = join(key, `seg-${index}.bin`)
     const size = bytes.byteLength
@@ -169,6 +176,7 @@ export class SegmentCache {
   }
 
   async usage(): Promise<{ bytes: number; files: number }> {
+    if (!this.enabled) return { bytes: 0, files: 0 }
     await this.ensureLoaded()
     return { bytes: this.totalBytes, files: this.entries.size }
   }

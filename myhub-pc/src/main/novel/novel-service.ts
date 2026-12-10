@@ -49,6 +49,7 @@ import {
 import { parseEpub, readEpubChapter, readEpubImage } from './epub'
 import { collectBytes, mimeOfExtension } from '../utils/bytes'
 import { logger } from '../utils/logger'
+import { broadcast } from '../ipc/events'
 import { extensionOf, fileNameOf, normalizeVirtualPath } from '../storage/path'
 import type { StorageAdapter } from '../storage/types'
 
@@ -548,6 +549,7 @@ class NovelService {
       percent: Math.max(0, Math.min(1, Number(report.percent) || 0)),
       finished: report.finished === true
     })
+    broadcast('evt:progress-changed', { connId: report.connId, path })
   }
 
   /** 设置页缓存清理使用：清掉内存索引（磁盘缓存由缓存服务统一处理） */

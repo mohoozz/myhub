@@ -9,13 +9,16 @@ import { PlayerLayer } from './components/player/PlayerLayer'
 import { OpeningOverlay } from './components/OpeningOverlay'
 import { ShortcutCheatSheet } from './components/ShortcutCheatSheet'
 import { Toasts } from './components/Toasts'
+import { LockScreen } from './components/LockScreen'
 import { BrowsePage } from './pages/BrowsePage'
+import { ReadingPage } from './pages/ReadingPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { FavoritesPage } from './pages/FavoritesPage'
 import { TextViewer } from './pages/TextViewer'
 import { NovelReader } from './pages/NovelReader'
 import { ComicReader } from './pages/ComicReader'
 import { ImageViewer } from './pages/ImageViewer'
+import { BrowserPage } from './pages/BrowserPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { TransferBanner } from './components/TransferBanner'
 
@@ -34,7 +37,12 @@ export function App(): JSX.Element {
   const showFeed = useApp((state) => state.settings['browse.showFeedEntry'])
   const nameLines = useApp((state) => state.settings['browse.fileNameLines'])
   const mini = usePlayer((state) => state.session !== null && state.mode === 'mini')
+  // 全屏沉浸层（播放器整窗 / 阅读器）会盖住自绘标题栏，但它仍会注册拖拽区
+  const playerFull = usePlayer(
+    (state) => state.session !== null && !state.floating && state.mode === 'full'
+  )
   const viewer = useApp((state) => state.viewer)
+  const locked = useApp((state) => state.locked)
   const sidebarOpen = useApp((state) => state.sidebarOpen)
   const init = useApp((state) => state.init)
   const navigate = useApp((state) => state.navigate)
@@ -103,7 +111,11 @@ export function App(): JSX.Element {
 
   return (
     <div className="app-shell">
-      <div className={isMac ? 'titlebar mac' : 'titlebar'}>
+      <div
+        className={['titlebar', isMac ? 'mac' : '', viewer || playerFull ? 'covered' : '']
+          .filter(Boolean)
+          .join(' ')}
+      >
         <button
           type="button"
           className="titlebar-btn"
@@ -127,11 +139,7 @@ export function App(): JSX.Element {
             <SettingsPage />
           </PageHost>
           <PageHost visible={page === 'reading'}>
-            <PlaceholderPage
-              icon="book"
-              milestone="M3"
-              note="阅读主页（最近在读 / 书库）尚未实现"
-            />
+            <ReadingPage />
           </PageHost>
           <PageHost visible={page === 'favorites'}>
             <FavoritesPage />
@@ -140,7 +148,7 @@ export function App(): JSX.Element {
             <PlaceholderPage icon="zap" milestone="M4" note="动态聚合入口尚未实现" />
           </PageHost>
           <PageHost visible={page === 'browser'}>
-            <PlaceholderPage icon="globe" milestone="M4" note="多标签内置浏览器尚未实现" />
+            <BrowserPage active={page === 'browser'} />
           </PageHost>
           {!ready ? <div className="state-box">正在初始化…</div> : null}
           <TransferBanner />
@@ -172,6 +180,7 @@ export function App(): JSX.Element {
       <OpeningOverlay />
       <Toasts />
       <ShortcutCheatSheet />
+      {locked ? <LockScreen /> : null}
     </div>
   )
 }

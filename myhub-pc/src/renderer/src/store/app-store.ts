@@ -3,6 +3,7 @@ import type {
   ConnectionTestState,
   ConnectionView,
   FavoriteItem,
+  ReadingProgressItem,
   TransferState
 } from '@shared/types'
 import type { SettingsKey, SettingsSnapshot } from '@shared/settings'
@@ -60,11 +61,15 @@ export interface OpeningTarget {
 interface AppState {
   ready: boolean
   page: PageId
+  previousPage: PageId
   settings: SettingsSnapshot
   connections: ConnectionView[]
   favorites: FavoriteItem[]
+  reading: ReadingProgressItem[]
   transfers: TransferState[]
   dark: boolean
+  /** 应用锁：启动 / 最小化 / 锁屏后进入，验证通过才解除 */
+  locked: boolean
   sidebarOpen: boolean
   resetToken: number
   settingsSection: string | null
@@ -76,9 +81,11 @@ interface AppState {
   init(): Promise<void>
   navigate(page: PageId): void
   setSidebarOpen(open: boolean): void
+  setLocked(locked: boolean): void
   setSetting<K extends SettingsKey>(key: K, value: SettingsSnapshot[K]): Promise<void>
   refreshConnections(): Promise<void>
   refreshFavorites(): Promise<void>
+  refreshReading(): Promise<void>
   applyTestState(id: string, state: ConnectionTestState): void
   consumeSection(): string | null
   setCheatSheetOpen(open: boolean): void
@@ -101,11 +108,14 @@ function applyTheme(dark: boolean): void {
 export const useApp = create<AppState>((set, get) => ({
   ready: false,
   page: 'reading',
+  previousPage: 'reading',
   settings: { ...DEFAULT_SETTINGS },
   connections: [],
   favorites: [],
+  reading: [],
   transfers: [],
   dark: false,
+  locked: false,
   sidebarOpen: false,
   resetToken: 0,
   settingsSection: null,
@@ -118,19 +128,33 @@ export const useApp = create<AppState>((set, get) => ({
   async init() {
     // 三路并行且互不牵连：任一查询失败只提示该路错误，其余照常渲染，
     // 避免单个 IPC 失败把列表整体清空成「还没有连接源」。
-    const [settingsResult, connectionsResult, favoritesResult] = await Promise.allSettled([
-      api.settings.getAll().then(unwrapSettings),
-      api.connections.list().then(unwrapConnections),
-      api.favorites.list().then(unwrapFavorites)
-    ])
+    const [settingsResult, connectionsResult, favoritesResult, readingResult] =
+      await Promise.allSettled([
+        api.settings.getAll().then(unwrapSettings),
+        api.connections.list().then(unwrapConnections),
+        api.favorites.list().then(unwrapFavorites),
+        api.progress.list().then(unwrapReading)
+      ])
 
     const failures: unknown[] = []
-    if (settingsResult.status === 'fulfilled') set({ settings: settingsResult.value })
-    else failures.push(settingsResult.reason)
+    if (settingsResult.status === 'fulfilled') {
+      set({ settings: settingsResult.value })
+      // 启用应用锁时先进入锁定态，避免启动瞬间露出内容
+      try {
+        const security = await api.security.status()
+        if (security.ok && security.data.appLockEnabled && security.data.hasPin) {
+          set({ locked: true })
+        }
+      } catch {
+        // 安全状态查询失败不阻塞启动，后续手动上锁仍可用
+      }
+    } else failures.push(settingsResult.reason)
     if (connectionsResult.status === 'fulfilled') set({ connections: connectionsResult.value })
     else failures.push(connectionsResult.reason)
     if (favoritesResult.status === 'fulfilled') set({ favorites: favoritesResult.value })
     else failures.push(favoritesResult.reason)
+    if (readingResult.status === 'fulfilled') set({ reading: readingResult.value })
+    else failures.push(readingResult.reason)
     set({ ready: true })
     for (const failure of failures) get().toast(errorText(failure), 'error')
 
@@ -147,9 +171,14 @@ export const useApp = create<AppState>((set, get) => ({
       set((state) => ({ settings: { ...state.settings, [key]: value } }))
     })
 
+    api.on('evt:app-lock', ({ locked }) => set({ locked }))
+
     api.on('evt:connections-changed', (connections) => set({ connections }))
 
     api.on('evt:favorites-changed', (favorites) => set({ favorites }))
+
+    // 进度上报 / 记录删除 / 文件改名移动 → 防抖重取「正在阅读」
+    api.on('evt:progress-changed', () => scheduleReadingRefresh())
 
     api.on('evt:transfer', (state) =>
       set((current) => {
@@ -187,11 +216,19 @@ export const useApp = create<AppState>((set, get) => ({
       set((state) => ({ resetToken: state.resetToken + 1, sidebarOpen: false }))
       return
     }
-    set({ page, sidebarOpen: false })
+    set({
+      page,
+      sidebarOpen: false,
+      previousPage: current
+    })
   },
 
   setSidebarOpen(open) {
     set({ sidebarOpen: open })
+  },
+
+  setLocked(locked) {
+    set({ locked })
   },
 
   async setSetting(key, value) {
@@ -233,6 +270,26 @@ export const useApp = create<AppState>((set, get) => ({
       set({ favorites: unwrapFavorites(await api.favorites.list()) })
     } catch (error) {
       get().toast(errorText(error), 'error')
+    }
+  },
+
+  async refreshReading() {
+    // 进度上报很频繁：合并并发，失败不清空已有列表
+    if (readingRefreshing) {
+      readingRefreshAgain = true
+      return
+    }
+    readingRefreshing = true
+    try {
+      set({ reading: unwrapReading(await api.progress.list()) })
+    } catch (error) {
+      get().toast(errorText(error), 'error')
+    } finally {
+      readingRefreshing = false
+      if (readingRefreshAgain) {
+        readingRefreshAgain = false
+        void get().refreshReading()
+      }
     }
   },
 
@@ -318,4 +375,24 @@ function unwrapConnections(
 function unwrapFavorites(outcome: Awaited<ReturnType<typeof api.favorites.list>>): FavoriteItem[] {
   if (outcome.ok) return outcome.data
   throw new Error(outcome.error.message)
+}
+
+function unwrapReading(
+  outcome: Awaited<ReturnType<typeof api.progress.list>>
+): ReadingProgressItem[] {
+  if (outcome.ok) return outcome.data
+  throw new Error(outcome.error.message)
+}
+
+/** 进度上报高频触发：合并到一次重取，避免播放中反复打 IPC */
+let readingRefreshTimer: number | null = null
+let readingRefreshing = false
+let readingRefreshAgain = false
+
+function scheduleReadingRefresh(): void {
+  if (readingRefreshTimer !== null) return
+  readingRefreshTimer = window.setTimeout(() => {
+    readingRefreshTimer = null
+    void useApp.getState().refreshReading()
+  }, 260)
 }

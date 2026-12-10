@@ -7,7 +7,7 @@ import type { DeleteResult, FileOpReceipt, TrashEntry } from '@shared/types'
 import { mediaTypeOf } from '@shared/constants'
 import { database } from '../db/database'
 import { deleteProgressPath, renameProgressPath } from '../db/records/progress'
-import { getAppPaths } from '../app/paths'
+import { getDownloadsDir } from '../app/paths'
 import { StorageError, describeFailure, storageErrorShape } from '../storage/errors'
 import { fileNameOf, joinPath, normalizeVirtualPath, parentPath } from '../storage/path'
 import type { StorageAdapter } from '../storage/types'
@@ -15,6 +15,7 @@ import { withTransientRetry } from '../utils/async'
 import { collectBytes, streamOf } from '../utils/bytes'
 import { logger } from '../utils/logger'
 import { transfers, type TransferTracker } from '../utils/transfer'
+import { broadcast } from '../ipc/events'
 import { connections } from './connection-service'
 import { directories } from './directory-service'
 import { favorites } from './favorite-service'
@@ -282,6 +283,7 @@ class FileOpsService {
     }
     renameProgressPath(database.connection, connId, source, target)
     favorites.renamePath(connId, source, target)
+    broadcast('evt:progress-changed', { connId, path: target })
     this.refresh(connId, dir)
     if (info.isDir) this.refresh(connId, source)
     logger.info('storage', `重命名 ${source} → ${target}`)
@@ -341,6 +343,7 @@ class FileOpsService {
       sameSource ? 0 : sources.length
     )
     let count = 0
+    let progressChanged = false
     const affectedSourceDirs = new Set<string>()
 
     try {
@@ -363,6 +366,7 @@ class FileOpsService {
             }
             renameProgressPath(database.connection, connId, source, dest)
             favorites.renamePath(connId, source, dest)
+            progressChanged = true
           } else {
             await withTransientRetry(() => srcAdapter.copy(source, dest))
           }
@@ -373,6 +377,7 @@ class FileOpsService {
             await withTransientRetry(() => srcAdapter.remove(source))
             deleteProgressPath(database.connection, connId, source)
             favorites.removePath(connId, source)
+            progressChanged = true
           }
           count += 1
         }
@@ -387,6 +392,7 @@ class FileOpsService {
 
     for (const dir of affectedSourceDirs) this.refresh(connId, dir)
     this.refresh(targetConnId, destDir)
+    if (progressChanged) broadcast('evt:progress-changed', { connId })
     logger.info(
       'storage',
       `${kind === 'move' ? '移动' : '复制'}完成 ${count} 项 → ${destDir}（跨源：${!sameSource}）`
@@ -398,10 +404,13 @@ class FileOpsService {
     const result = permanent
       ? await trash.permanentRemove(connId, paths)
       : await trash.remove(connId, paths)
-    if (permanent) {
-      for (const path of paths) deleteProgressPath(database.connection, connId, path)
+    let progressRemoved = 0
+    for (const item of result.trashed) {
+      favorites.removePath(connId, item.originalPath)
+      // 删除（含移入回收站）即同步阅读记录：重新出现的文件不会有旧进度
+      progressRemoved += deleteProgressPath(database.connection, connId, item.originalPath)
     }
-    for (const item of result.trashed) favorites.removePath(connId, item.originalPath)
+    if (progressRemoved > 0) broadcast('evt:progress-changed', { connId })
     const dirs = new Set(paths.map((path) => parentPath(normalizeVirtualPath(path))))
     for (const dir of dirs) this.refresh(connId, dir)
     if (result.trashed.length > 0) this.refresh(connId, '/')
@@ -494,7 +503,7 @@ class FileOpsService {
     if (paths.length === 0) return { targets: [] }
     const adapter = adapterOf(connId)
     const window = getWindow()
-    const downloadsDir = getAppPaths().downloadsDir
+    const downloadsDir = getDownloadsDir()
 
     let root = downloadsDir
     if (saveAs && paths.length === 1) {

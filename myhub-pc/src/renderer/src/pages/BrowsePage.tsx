@@ -109,6 +109,7 @@ export function BrowsePage(): JSX.Element {
   const locateTarget = useApp((state) => state.locate)
   const viewMode = useApp((state) => state.settings['browse.viewMode'])
   const fileNameLines = useApp((state) => state.settings['browse.fileNameLines'])
+  const openOnSingleClick = useApp((state) => state.settings['browse.openOnSingleClick'])
   const resetToken = useApp((state) => state.resetToken)
   const pageActive = useApp((state) => state.page === 'browse')
   const setSetting = useApp((state) => state.setSetting)
@@ -471,7 +472,14 @@ export function BrowsePage(): JSX.Element {
     }
     setSelection(new Set([entry.path]))
     setAnchor(entry.path)
-    // 单击即打开 / 进入目录（多选态下仍只切换选中）
+    // 单击即打开 / 进入目录（关闭「单击打开」后由双击触发）
+    if (openOnSingleClick) activate(entry)
+  }
+
+  /** 双击打开：仅在「单击打开」关闭且非多选态时生效 */
+  const onEntryDoubleClick = (entry: FileEntry): void => {
+    if (openOnSingleClick || multiMode) return
+    if (Date.now() - navGuard.current < 300) return
     activate(entry)
   }
 
@@ -1374,6 +1382,7 @@ export function BrowsePage(): JSX.Element {
                   }
                   onDrop={(event) => void dropOnFolder(event, entry)}
                   onClick={(event) => onEntryClick(entry, event)}
+                  onDoubleClick={() => onEntryDoubleClick(entry)}
                   onContextMenu={(event) => {
                     event.preventDefault()
                     event.stopPropagation()
@@ -1465,6 +1474,7 @@ export function BrowsePage(): JSX.Element {
                   }
                   onDrop={(event) => void dropOnFolder(event, entry)}
                   onClick={(event) => onEntryClick(entry, event)}
+                  onDoubleClick={() => onEntryDoubleClick(entry)}
                   onContextMenu={(event) => {
                     event.preventDefault()
                     event.stopPropagation()
