@@ -20,9 +20,12 @@ import type {
   NovelOpenResult,
   NovelProgressReport
 } from '@shared/novel'
-import { textStreamOf } from '@shared/novel'
+import { NOVEL_INDEX_VERSION, textStreamOf } from '@shared/novel'
 import type { TextEncoding } from '@shared/types'
+import { TEXT_CHUNK_BYTES } from '@shared/constants'
 import { getAppPaths } from '../app/paths'
+import { cacheManager } from '../cache/cache-runtime'
+import { recordCacheHit } from '../cache/metrics'
 import { database } from '../db/database'
 import {
   readNovelAnchor,
@@ -44,7 +47,8 @@ import {
   CandidateCollector,
   normalizeChapterTitle,
   selectBestRule,
-  singleChapter
+  singleChapter,
+  splitOversizeChapters
 } from './chapter-rules'
 import { parseEpub, readEpubChapter, readEpubImage } from './epub'
 import { collectBytes, mimeOfExtension } from '../utils/bytes'
@@ -144,27 +148,45 @@ class NovelService {
     return connections.factory.get(connections.requireEnabled(connId))
   }
 
-  private bookDir(connId: string, path: string): string {
-    const dir = join(getAppPaths().cacheDir, 'novels', cacheKey(connId, path))
-    mkdirSync(dir, { recursive: true })
-    return dir
+  /** 小说索引分区（PC-605 §5.5） */
+  private indexDir(connId: string, path: string): string {
+    return join(getAppPaths().cacheDir, 'novelIndexes', cacheKey(connId, path))
+  }
+
+  /** 小说章节分区 */
+  private chapterDir(connId: string, path: string): string {
+    return join(getAppPaths().cacheDir, 'novelChapters', cacheKey(connId, path))
+  }
+
+  /** 旧版合并目录（迁移失败时仍可读） */
+  private legacyBookDir(connId: string, path: string): string {
+    return join(getAppPaths().cacheDir, 'novels', cacheKey(connId, path))
   }
 
   private readMeta(connId: string, path: string): NovelBook | null {
-    const file = join(this.bookDir(connId, path), 'meta.json')
-    if (!existsSync(file)) return null
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as NovelBook
-      if (!parsed || !Array.isArray(parsed.chapters) || parsed.chapters.length === 0) return null
-      return parsed
-    } catch {
-      return null
+    const candidates = [
+      join(this.indexDir(connId, path), 'meta.json'),
+      join(this.legacyBookDir(connId, path), 'meta.json')
+    ]
+    for (const file of candidates) {
+      if (!existsSync(file)) continue
+      try {
+        const parsed = JSON.parse(readFileSync(file, 'utf8')) as NovelBook
+        if (!parsed || !Array.isArray(parsed.chapters) || parsed.chapters.length === 0) continue
+        return parsed
+      } catch {
+        // 尝试下一份
+      }
     }
+    return null
   }
 
   private writeMeta(book: NovelBook): void {
     try {
-      writeFileSync(join(this.bookDir(book.connId, book.path), 'meta.json'), JSON.stringify(book))
+      const dir = this.indexDir(book.connId, book.path)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'meta.json'), JSON.stringify(book))
+      cacheManager.scheduleEnforce('novelIndexes')
     } catch (error) {
       logger.debug(
         'novel-index',
@@ -202,24 +224,42 @@ class NovelService {
     const contentStart = bomLength(head)
     const scanner = new ByteLineScanner(encoding)
     const collector = new CandidateCollector()
+    /**
+     * §14.11：记下「约每 TEXT_CHUNK_BYTES 一处」的行首偏移，用于把超长章节切块。
+     * 只保留切点（文件大小 / 512KB 量级），不保留全部行，避免索引本身吃内存。
+     */
+    const boundaries: number[] = []
+    let chunkStart = contentStart
 
     for await (const chunk of adapter.readRange(path, {})) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-      for (const line of scanner.push(buffer)) collector.add(line)
+      for (const line of scanner.push(buffer)) {
+        collector.add(line)
+        if (line.startByte - chunkStart >= TEXT_CHUNK_BYTES) {
+          boundaries.push(line.startByte)
+          chunkStart = line.startByte
+        }
+      }
     }
     for (const line of scanner.push(Buffer.alloc(0), true)) collector.add(line)
 
-    const detection =
+    const detected =
       selectBestRule(collector.results(), size, contentStart) ?? singleChapter(size, contentStart)
+    const detection = splitOversizeChapters(detected, boundaries, TEXT_CHUNK_BYTES)
+    const bookTitle = titleFromPath(path)
     const chapters: NovelChapter[] = detection.chapters.map((chapter, index) => ({
       index,
-      title: chapter.title === '全文' ? titleFromPath(path) : chapter.title,
+      // 占位标题「全文」替换成书名；切块后的「全文（续 N）」同样保留续段标记
+      title: chapter.title.startsWith('全文')
+        ? chapter.title.replace(/^全文/, bookTitle)
+        : chapter.title,
       startByte: chapter.startByte,
       endByte: chapter.endByte
     }))
 
     const fingerprint = fingerprintOf(size, modTime)
     const payload: NovelIndexPayload = {
+      v: NOVEL_INDEX_VERSION,
       ruleID: detection.ruleID,
       chapters,
       encoding,
@@ -272,6 +312,7 @@ class NovelService {
       href: chapter.href
     }))
     const payload: NovelIndexPayload = {
+      v: NOVEL_INDEX_VERSION,
       ruleID: 'epub-spine',
       chapters,
       encoding: 'utf-8',
@@ -310,7 +351,10 @@ class NovelService {
     const fingerprint = fingerprintOf(info.size, info.modTime)
 
     const memory = this.books.get(`${connId}|${path}`)
-    if (memory && memory.fingerprint === fingerprint && !rebuild) return memory
+    if (memory && memory.fingerprint === fingerprint && !rebuild) {
+      recordCacheHit('novelIndexes', true)
+      return memory
+    }
 
     if (!rebuild) {
       const row = readNovelIndex(database.connection, connId, path)
@@ -318,6 +362,7 @@ class NovelService {
         row &&
         row.fileSize === info.size &&
         row.modTime === info.modTime &&
+        row.payload.v === NOVEL_INDEX_VERSION &&
         row.payload.chapters.length > 0 &&
         row.payload.chapters.every((chapter) => format === 'txt' || Boolean(chapter.href))
       ) {
@@ -337,10 +382,12 @@ class NovelService {
         }
         this.books.set(`${connId}|${path}`, book)
         this.writeMeta(book)
+        recordCacheHit('novelIndexes', true)
         return book
       }
     }
 
+    recordCacheHit('novelIndexes', false)
     const book =
       format === 'epub'
         ? await this.buildEpubBook(connId, path, info.size, info.modTime, adapter)
@@ -371,6 +418,7 @@ class NovelService {
       // 连接不可用时退回本地 meta + 章节缓存（离线可读）
       const meta = this.readMeta(connId, path)
       if (!meta) throw error
+      recordCacheHit('novelIndexes', true)
       book = meta
       offlineWarning = '当前离线，显示本地已缓存章节；未缓存的章节需联网后阅读'
       logger.warn(
@@ -424,7 +472,7 @@ class NovelService {
   }
 
   private chapterCacheFile(connId: string, path: string, index: number): string {
-    return join(this.bookDir(connId, path), `chapter-${index}.json`)
+    return join(this.chapterDir(connId, path), `chapter-${index}.json`)
   }
 
   private readChapterCache(
@@ -433,12 +481,25 @@ class NovelService {
     index: number,
     fingerprint: string
   ): NovelChapterContent | null {
-    const file = this.chapterCacheFile(connId, path, index)
-    if (!existsSync(file)) return null
+    const candidates = [
+      this.chapterCacheFile(connId, path, index),
+      join(this.legacyBookDir(connId, path), `chapter-${index}.json`)
+    ]
+    const file = candidates.find((candidate) => existsSync(candidate))
+    if (!file) {
+      recordCacheHit('novelChapters', false)
+      return null
+    }
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as NovelChapterContent
-      if (!parsed || !Array.isArray(parsed.blocks)) return null
-      if (parsed.fingerprint !== fingerprint) return null
+      if (!parsed || !Array.isArray(parsed.blocks)) {
+        recordCacheHit('novelChapters', false)
+        return null
+      }
+      if (parsed.fingerprint !== fingerprint) {
+        recordCacheHit('novelChapters', false)
+        return null
+      }
       const text = parsed.blocks
         .map((block) => (block.type === 'image' ? '' : block.text))
         .join('\n')
@@ -449,20 +510,26 @@ class NovelService {
           // 删除失败则下次继续覆盖
         }
         logger.warn('novel-index', `章节缓存乱码率异常，已重建：${file}`)
+        recordCacheHit('novelChapters', false)
         return null
       }
+      recordCacheHit('novelChapters', true)
       return parsed
     } catch {
+      recordCacheHit('novelChapters', false)
       return null
     }
   }
 
   private writeChapterCache(content: NovelChapterContent): void {
     try {
+      const dir = this.chapterDir(content.connId, content.path)
+      mkdirSync(dir, { recursive: true })
       writeFileSync(
         this.chapterCacheFile(content.connId, content.path, content.index),
         JSON.stringify(content)
       )
+      cacheManager.scheduleEnforce('novelChapters')
     } catch (error) {
       logger.debug(
         'novel-index',
@@ -491,7 +558,7 @@ class NovelService {
 
     const cached = this.readChapterCache(connId, path, index, book.fingerprint)
     if (cached) return cached
-    if (offline) throw new Error('章节尚未缓存，联网后可读')
+    if (offline) throw new Error('离线且未缓存：本章节需联网后再打开')
 
     let blocks: NovelBlock[]
     if (book.format === 'epub') {

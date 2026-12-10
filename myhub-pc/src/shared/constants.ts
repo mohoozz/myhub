@@ -21,6 +21,12 @@ export const PREFETCH_CONCURRENCY = 4
 export const EXTRACT_CONCURRENCY = 3
 export const LIST_CONCURRENCY = 4
 
+/** 资源池硬超时：封面整体 30s、单次抽帧 10~12s（非结构化竞速，不等待收尾） */
+export const COVER_TIMEOUT_MS = 30_000
+export const FRAME_TIMEOUT_MS = 12_000
+/** Tier B 重封装首块硬超时：久不出图即杀子进程，交给上层降级 */
+export const REMUX_START_TIMEOUT_MS = 12_000
+
 /** 回收站（挂载点根目录下的隐藏目录，PC-106） */
 export const TRASH_DIR_NAME = '.trash'
 export const TRASH_META_SUFFIX = '.meta.json'

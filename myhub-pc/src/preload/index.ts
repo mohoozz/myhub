@@ -38,7 +38,22 @@ const api: MyHubApi = {
     storageUsage: () => invoke('app:storageUsage'),
     licenses: () => invoke('app:licenses'),
     openLicense: (path) => invoke('app:openLicense', { path }),
-    checkUpdates: () => invoke('app:checkUpdates')
+    checkUpdates: () => invoke('app:checkUpdates'),
+    downloadUpdate: () => invoke('app:downloadUpdate'),
+    installUpdate: () => invoke('app:installUpdate'),
+    takeOpenFiles: () => invoke('app:takeOpenFiles')
+  },
+  downloads: {
+    list: () => invoke('downloads:list'),
+    add: (connId, paths) => invoke('downloads:add', { connId, paths }),
+    pause: (id) => invoke('downloads:pause', { id }),
+    resume: (id) => invoke('downloads:resume', { id }),
+    cancel: (id) => invoke('downloads:cancel', { id }),
+    retry: (id) => invoke('downloads:retry', { id }),
+    remove: (id) => invoke('downloads:remove', { id }),
+    clearFinished: () => invoke('downloads:clearFinished'),
+    reveal: (id) => invoke('downloads:reveal', { id }),
+    open: (id) => invoke('downloads:open', { id })
   },
   logs: {
     tail: (limit) => invoke('logs:tail', limit === undefined ? {} : { limit }),
@@ -142,8 +157,8 @@ const api: MyHubApi = {
   },
   favorites: {
     list: () => invoke('favorites:list'),
-    toggle: (connId, path, mediaType, size, isDir) =>
-      invoke('favorites:toggle', { connId, path, mediaType, size, isDir }),
+    toggle: (connId, path, mediaType, size, isDir, modTime) =>
+      invoke('favorites:toggle', { connId, path, mediaType, size, isDir, modTime }),
     remove: (id) => invoke('favorites:remove', { id })
   },
   progress: {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { collectCandidates, selectBestRule, singleChapter } from '@main/novel/chapter-rules'
+import {
+  collectCandidates,
+  selectBestRule,
+  singleChapter,
+  splitOversizeChapters
+} from '@main/novel/chapter-rules'
 import { ByteLineScanner, decodeRange, detectEncoding } from '@main/novel/encoding'
 
 function line(text: string, startByte: number): { text: string; startByte: number } {
@@ -115,5 +120,46 @@ describe('编码检测与字节行扫描', () => {
   it('末章解码跳过 BOM', () => {
     const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('正文', 'utf8')])
     expect(decodeRange(bytes, 'utf-8', true)).toBe('正文')
+  })
+})
+
+describe('超长章节切块（§14.11）', () => {
+  it('单章超过上限时按行首偏移切成多段，标题保留续段标记', () => {
+    const detection = singleChapter(3000, 0)
+    const split = splitOversizeChapters(detection, [1000, 2000], 1000)
+    expect(split.chapters.map((chapter) => [chapter.startByte, chapter.endByte])).toEqual([
+      [0, 1000],
+      [1000, 2000],
+      [2000, 3000]
+    ])
+    expect(split.chapters.map((chapter) => chapter.title)).toEqual([
+      '全文',
+      '全文（续 2）',
+      '全文（续 3）'
+    ])
+  })
+
+  it('正常章节不受影响，切点落在章节外时忽略', () => {
+    const detection = {
+      ruleID: 'cn-chapter',
+      chapters: [
+        { title: '第一章', startByte: 0, endByte: 500 },
+        { title: '第二章', startByte: 500, endByte: 2400 }
+      ]
+    }
+    const split = splitOversizeChapters(detection, [300, 1000, 1800], 1000)
+    expect(split.chapters.map((chapter) => chapter.title)).toEqual([
+      '第一章',
+      '第二章',
+      '第二章（续 2）',
+      '第二章（续 3）'
+    ])
+    expect(split.chapters[0]).toEqual({ title: '第一章', startByte: 0, endByte: 500 })
+  })
+
+  it('没有切点时保持单段，不产生空章节', () => {
+    const split = splitOversizeChapters(singleChapter(5000, 0), [], 1000)
+    expect(split.chapters).toHaveLength(1)
+    expect(split.chapters[0].endByte).toBe(5000)
   })
 })

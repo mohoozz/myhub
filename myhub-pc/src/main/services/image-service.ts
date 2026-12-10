@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { clipboard, dialog, nativeImage, type BrowserWindow } from 'electron'
+import { clipboard, ClipboardItem, dialog, nativeImage, type BrowserWindow } from 'electron'
 import type { ImagePreview } from '@shared/types'
 import { IMAGE_MAX_BYTES, extOf } from '@shared/constants'
 import { mimeOfExtension, parseDataUrl } from '../utils/bytes'
@@ -48,7 +48,17 @@ class ImageService {
   copy(dataUrl: string): void {
     const image = nativeImage.createFromDataURL(dataUrl)
     if (image.isEmpty()) throw new Error('图片解码失败')
-    clipboard.writeImage(image)
+    // Electron 45 起剪贴板统一为异步 ClipboardItem API（writeImage 已移除）
+    const png = image.toPNG()
+    const bytes = new Uint8Array(png.length)
+    bytes.set(png)
+    const item = new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })
+    void clipboard.write([item]).catch((error: unknown) => {
+      logger.warn(
+        'app',
+        `图片复制到剪贴板失败：${error instanceof Error ? error.message : String(error)}`
+      )
+    })
     logger.info('app', '图片已复制到剪贴板')
   }
 

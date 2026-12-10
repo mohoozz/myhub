@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { FavoriteItem, TrashEntry } from '@shared/types'
 import { MEDIA_TYPE_LABEL } from '@shared/constants'
-import { formatBytes } from '@shared/format'
+import { formatBytes, formatDuration } from '@shared/format'
 import { api, errorText } from '../lib/api'
 import { Icon, type IconName } from '../lib/icons'
 import { baseName } from '../lib/paths'
@@ -9,6 +9,7 @@ import { useApp } from '../store/app-store'
 import { usePlayer } from '../store/player-store'
 import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Cover } from '../components/Cover'
+import { PlayingBars, playingKeyOf, usePlayingKey } from '../components/PlayingBars'
 
 const TYPE_ICON: Record<FavoriteItem['mediaType'], IconName> = {
   video: 'film',
@@ -26,7 +27,12 @@ function iconOf(item: FavoriteItem): IconName {
 
 function captionOf(item: FavoriteItem): string {
   if (item.isDir) return '文件夹'
-  return `${MEDIA_TYPE_LABEL[item.mediaType] ?? '文件'} · ${formatBytes(item.size)}`
+  const label = MEDIA_TYPE_LABEL[item.mediaType] ?? '文件'
+  // 已探测过的音视频：先给时长，再给体积（§14.3）
+  if (item.duration && item.duration > 0) {
+    return `${label} · ${formatDuration(item.duration)} · ${formatBytes(item.size)}`
+  }
+  return `${label} · ${formatBytes(item.size)}`
 }
 
 /** 收藏页（PC-107）：网格 / 列表、封面同源、点击进入与定位原路径 */
@@ -40,6 +46,7 @@ export function FavoritesPage(): JSX.Element {
   const openViewer = useApp((state) => state.openViewer)
   const refreshFavorites = useApp((state) => state.refreshFavorites)
   const toast = useApp((state) => state.toast)
+  const playingKey = usePlayingKey()
 
   const [menu, setMenu] = useState<{ x: number; y: number; item: FavoriteItem } | null>(null)
 
@@ -134,86 +141,98 @@ export function FavoritesPage(): JSX.Element {
           </div>
         ) : viewMode === 'grid' ? (
           <div className="grid" style={linesStyle}>
-            {sorted.map((item) => (
-              <div
-                key={item.id}
-                className="gcard"
-                onClick={() => open(item)}
-                onContextMenu={(event) => {
-                  event.preventDefault()
-                  setMenu({ x: event.clientX, y: event.clientY, item })
-                }}
-                title={item.filePath}
-              >
-                <div className="cover">
-                  {item.connectionID && !item.isDir ? (
-                    <Cover
-                      connId={item.connectionID}
-                      path={item.filePath}
-                      size={item.size}
-                      modTime={0}
-                      icon={iconOf(item)}
-                    />
-                  ) : (
-                    <Icon name={iconOf(item)} size={34} />
-                  )}
-                  <span className="badge-kind star-badge">
-                    <Icon name="star" size={10} />
-                  </span>
-                </div>
-                <div className="cname">{item.name || baseName(item.filePath)}</div>
-                <div className="ccap">
-                  {item.connectionName} · {captionOf(item)}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="list" style={linesStyle}>
-            {sorted.map((item) => (
-              <div
-                key={item.id}
-                className="lrow"
-                onClick={() => open(item)}
-                onContextMenu={(event) => {
-                  event.preventDefault()
-                  setMenu({ x: event.clientX, y: event.clientY, item })
-                }}
-                title={item.filePath}
-              >
-                <div className="thumb">
-                  {item.connectionID && !item.isDir ? (
-                    <Cover
-                      connId={item.connectionID}
-                      path={item.filePath}
-                      size={item.size}
-                      modTime={0}
-                      icon={iconOf(item)}
-                      iconSize={23}
-                    />
-                  ) : (
-                    <Icon name={iconOf(item)} size={23} />
-                  )}
-                </div>
-                <div className="meta">
-                  <div className="n">{item.name || baseName(item.filePath)}</div>
-                  <div className="s">
+            {sorted.map((item) => {
+              const playing = playingKey === playingKeyOf(item.connectionID, item.filePath)
+              return (
+                <div
+                  key={item.id}
+                  className={playing ? 'gcard playing' : 'gcard'}
+                  onClick={() => open(item)}
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    setMenu({ x: event.clientX, y: event.clientY, item })
+                  }}
+                  title={item.filePath}
+                >
+                  <div className="cover">
+                    {item.connectionID && !item.isDir ? (
+                      <Cover
+                        connId={item.connectionID}
+                        path={item.filePath}
+                        size={item.size}
+                        modTime={item.modTime}
+                        icon={iconOf(item)}
+                      />
+                    ) : (
+                      <Icon name={iconOf(item)} size={34} />
+                    )}
+                    {playing ? (
+                      <span className="play-badge">
+                        <PlayingBars />
+                      </span>
+                    ) : null}
+                    <span className="badge-kind star-badge">
+                      <Icon name="star" size={10} />
+                    </span>
+                  </div>
+                  <div className="cname">{item.name || baseName(item.filePath)}</div>
+                  <div className="ccap">
                     {item.connectionName} · {captionOf(item)}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="tbtn"
-                  title="取消收藏"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void remove(item)
+              )
+            })}
+          </div>
+        ) : (
+          <div className="list" style={linesStyle}>
+            {sorted.map((item) => {
+              const playing = playingKey === playingKeyOf(item.connectionID, item.filePath)
+              return (
+                <div
+                  key={item.id}
+                  className={playing ? 'lrow playing' : 'lrow'}
+                  onClick={() => open(item)}
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    setMenu({ x: event.clientX, y: event.clientY, item })
                   }}
+                  title={item.filePath}
                 >
-                  <Icon name="star" size={15} />
-                </button>
-              </div>
-            ))}
+                  <div className="thumb">
+                    {item.connectionID && !item.isDir ? (
+                      <Cover
+                        connId={item.connectionID}
+                        path={item.filePath}
+                        size={item.size}
+                        modTime={item.modTime}
+                        icon={iconOf(item)}
+                        iconSize={23}
+                      />
+                    ) : (
+                      <Icon name={iconOf(item)} size={23} />
+                    )}
+                  </div>
+                  <div className="meta">
+                    <div className="n">{item.name || baseName(item.filePath)}</div>
+                    <div className="s">
+                      {item.connectionName} · {captionOf(item)}
+                    </div>
+                  </div>
+                  {playing ? <PlayingBars /> : null}
+                  <button
+                    type="button"
+                    className="tbtn"
+                    title="取消收藏"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void remove(item)
+                    }}
+                  >
+                    <Icon name="star" size={15} />
+                  </button>
+                </div>
+              )
+            })}
           </div>
         )}
         <div className="bottom-safe" aria-hidden="true" />

@@ -13,7 +13,13 @@ import type { FileEntry, StatResult, WebDAVConfig } from '@shared/types'
 import { ROUTE_COOLDOWN_MS, ROUTE_RACE_DELAY_MS, STALL_TIMEOUT_MS } from '@shared/constants'
 import { fileNameOf, encodeVirtualPath, joinUrlPath, normalizeVirtualPath } from './path'
 import { StorageError, isConnectionError, toStorageError } from './errors'
-import type { ReadRangeOptions, StorageAdapter, TestResult, WriteSource } from './types'
+import type {
+  RangePurpose,
+  ReadRangeOptions,
+  StorageAdapter,
+  TestResult,
+  WriteSource
+} from './types'
 import { iterateWithStall } from '../utils/async'
 import { toEntry } from './local'
 import { readRangeWithResume } from './read-range'
@@ -72,8 +78,15 @@ export class WebDAVAdapter implements StorageAdapter {
   private readonly authHeader: string | null
   private readonly candidates: DavCandidate[]
   private readonly parser: XMLParser
+  /** 目录 / stat / 变更：并发 4，独立于媒体读取 */
   private readonly httpAgent: HttpAgent
   private readonly httpsAgent: HttpsAgent
+  /** 播放分片：并发 4，为播放预留配额，不被目录/封面挤占 */
+  private readonly mediaHttpAgent: HttpAgent
+  private readonly mediaHttpsAgent: HttpsAgent
+  /** 封面 / 解压：并发 3，与播放隔离 */
+  private readonly coverHttpAgent: HttpAgent
+  private readonly coverHttpsAgent: HttpsAgent
   private readonly logger?: AppLogger
 
   private locked: DavCandidate | null = null
@@ -106,10 +119,22 @@ export class WebDAVAdapter implements StorageAdapter {
       trimValues: true,
       parseTagValue: false
     })
-    this.httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 8 })
+    this.httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 4 })
     this.httpsAgent = new HttpsAgent({
       keepAlive: true,
-      maxSockets: 8,
+      maxSockets: 4,
+      rejectUnauthorized: !config.allowInsecureTLS
+    })
+    this.mediaHttpAgent = new HttpAgent({ keepAlive: true, maxSockets: 4 })
+    this.mediaHttpsAgent = new HttpsAgent({
+      keepAlive: true,
+      maxSockets: 4,
+      rejectUnauthorized: !config.allowInsecureTLS
+    })
+    this.coverHttpAgent = new HttpAgent({ keepAlive: true, maxSockets: 3 })
+    this.coverHttpsAgent = new HttpsAgent({
+      keepAlive: true,
+      maxSockets: 3,
       rejectUnauthorized: !config.allowInsecureTLS
     })
   }
@@ -161,7 +186,8 @@ export class WebDAVAdapter implements StorageAdapter {
         )
         if (this.cooldownElapsed()) this.invalidateRoute()
       },
-      open: (offset, signal) => this.openRange(virtualPath, offset, options.end, signal)
+      open: (offset, signal) =>
+        this.openRange(virtualPath, offset, options.end, signal, options.purpose)
     })
   }
 
@@ -170,7 +196,8 @@ export class WebDAVAdapter implements StorageAdapter {
     virtualPath: string,
     offset: number,
     end: number | undefined,
-    signal: AbortSignal
+    signal: AbortSignal,
+    purpose: RangePurpose | undefined
   ): Promise<{ stream: AsyncIterable<unknown>; total?: number; destroy: () => void }> {
     const base = await this.resolveBase(signal)
     const url = this.urlFor(base, virtualPath)
@@ -179,7 +206,11 @@ export class WebDAVAdapter implements StorageAdapter {
     }
     if (this.authHeader) headers.Authorization = this.authHeader
 
-    const response = await this.send('GET', url, { headers, signal })
+    const response = await this.send('GET', url, {
+      headers,
+      signal,
+      purpose: purpose ?? 'media'
+    })
     const { status } = response
     if (status === 404) {
       response.response.resume()
@@ -265,6 +296,8 @@ export class WebDAVAdapter implements StorageAdapter {
 
   async testConnection(): Promise<TestResult> {
     const startedAt = Date.now()
+    // 手动重测：先清锁，让下一次请求重新内外网竞速（§14.9 手动重测清锁）
+    this.invalidateRoute()
     try {
       const nodes = await this.propfind('/', 0)
       if (nodes.length === 0) {
@@ -291,9 +324,12 @@ export class WebDAVAdapter implements StorageAdapter {
   }
 
   invalidateRoute(): void {
+    const hadLock = this.locked !== null
     this.locked = null
     this.lastInvalidateAt = Date.now()
-    this.logger?.info('network-route', 'WebDAV 地址锁定已清除，下次请求重新竞速')
+    if (hadLock) {
+      this.logger?.info('network-route', 'WebDAV 地址锁定已清除，下次请求重新竞速')
+    }
   }
 
   invalidateAllLocks(): void {
@@ -303,6 +339,17 @@ export class WebDAVAdapter implements StorageAdapter {
   dispose(): void {
     this.httpAgent.destroy()
     this.httpsAgent.destroy()
+    this.mediaHttpAgent.destroy()
+    this.mediaHttpsAgent.destroy()
+    this.coverHttpAgent.destroy()
+    this.coverHttpsAgent.destroy()
+  }
+
+  /** 按用途 + 协议挑选连接池（PC-709 连接池隔离） */
+  private agentFor(isHttps: boolean, purpose: RangePurpose | undefined): HttpAgent | HttpsAgent {
+    if (purpose === 'cover') return isHttps ? this.coverHttpsAgent : this.coverHttpAgent
+    if (purpose === 'media') return isHttps ? this.mediaHttpsAgent : this.mediaHttpAgent
+    return isHttps ? this.httpsAgent : this.httpAgent
   }
 
   private async propfind(
@@ -492,6 +539,7 @@ export class WebDAVAdapter implements StorageAdapter {
       headers?: Record<string, string>
       body?: string
       signal?: AbortSignal
+      purpose?: RangePurpose
     }
   ): Promise<HttpResponse> {
     const target = new URL(url)
@@ -516,7 +564,7 @@ export class WebDAVAdapter implements StorageAdapter {
           path: `${target.pathname}${target.search}`,
           method,
           headers: options.headers,
-          agent: isHttps ? this.httpsAgent : this.httpAgent,
+          agent: this.agentFor(isHttps, options.purpose),
           timeout: REQUEST_TIMEOUT_MS
         },
         (response) =>

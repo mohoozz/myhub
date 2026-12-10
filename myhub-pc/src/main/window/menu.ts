@@ -83,7 +83,11 @@ export function buildApplicationMenu(win: BrowserWindow): void {
         { role: 'zoomIn', label: '放大' },
         { role: 'zoomOut', label: '缩小' },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: '全屏' }
+        {
+          label: '全屏',
+          accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11',
+          click: () => win.setFullScreen(!win.isFullScreen())
+        }
       ]
     },
     {

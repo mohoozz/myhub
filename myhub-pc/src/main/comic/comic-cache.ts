@@ -14,6 +14,8 @@ import { join } from 'node:path'
 import { nativeImage } from 'electron'
 import type { ComicBook, ComicPage } from '@shared/comic'
 import { getAppPaths } from '../app/paths'
+import { cacheManager } from '../cache/cache-runtime'
+import { recordCacheHit } from '../cache/metrics'
 
 const SAVE_DEBOUNCE_MS = 500
 
@@ -59,7 +61,7 @@ class ComicCache {
   }
 
   private baseDir(connId: string, path: string): string {
-    return join(getAppPaths().cacheDir, 'comics', this.keyOf(connId, path))
+    return join(getAppPaths().cacheDir, 'comicPages', this.keyOf(connId, path))
   }
 
   private dirOf(book: ComicBook): string {
@@ -143,6 +145,7 @@ class ComicCache {
       const dir = this.dirOf(book)
       mkdirSync(dir, { recursive: true })
       writeFileSync(this.manifestFile(book), JSON.stringify({ ...book, savedAt: Date.now() }))
+      cacheManager.scheduleEnforce('comicPages')
     } catch {
       // 清单写入失败只会影响下次秒开，不影响当前阅读
     }
@@ -185,6 +188,7 @@ class ComicCache {
     for (const ext of candidates) {
       const file = this.pageFile(book, page, ext)
       if (!existsSync(file)) continue
+      recordCacheHit('comicPages', true)
       return {
         file,
         url: this.pageUrl(file),
@@ -193,6 +197,7 @@ class ComicCache {
         cached: true
       }
     }
+    recordCacheHit('comicPages', false)
     return null
   }
 
@@ -214,6 +219,7 @@ class ComicCache {
         this.save(book)
       }
     }
+    cacheManager.scheduleEnforce('comicPages')
     return {
       file,
       url: this.pageUrl(file),
@@ -233,7 +239,9 @@ class ComicCache {
   /** 已生成的缩略图地址（未生成返回 null） */
   thumbUrl(book: ComicBook, page: ComicPage): string | null {
     const name = this.thumbName(book, page)
-    return existsSync(join(getAppPaths().thumbnailsDir, name)) ? `app://cover/${name}` : null
+    const hit = existsSync(join(getAppPaths().thumbnailsDir, name))
+    recordCacheHit('thumbnails', hit)
+    return hit ? `app://cover/${name}` : null
   }
 
   /** 缩略图（独立目录，不占解压并发）；返回 `app://cover/...` */
@@ -246,6 +254,7 @@ class ComicCache {
       if (png.length === 0) return null
       const name = this.thumbName(book, page)
       writeFileSync(join(getAppPaths().thumbnailsDir, name), png)
+      cacheManager.scheduleEnforce('thumbnails')
       return `app://cover/${name}`
     } catch {
       return null

@@ -19,6 +19,19 @@ mpv 不在默认清单内（官方预编译 CLI 为 GPLv3 构建，不能随 MIT
 把自备的 LGPL mpv 放到同目录、装到 PATH，或用 `MYHUB_MPV_PATH` 指定路径。播放器每次打开都会
 重新探测二进制，放好后无需重启应用。
 
+## 许可产物
+
+```
+resources/licenses/
+  LICENSES.chromium.html   # Electron / Chromium 全文（「关于」页可直接打开）
+  LICENSE.electron.txt
+  NPM-LICENSES.txt         # npm 依赖许可全文合并
+  FFMPEG-MPV-NOTICE.md     # LGPL 说明与可替换路径
+```
+
+由 `npm run licenses:build`（`scripts/build-licenses.mjs`）生成，`npm run package` 前会自动执行；
+目录已在 `.gitignore` 中，不随仓库分发。
+
 ## 许可红线
 
 - ffmpeg / ffprobe / mpv 必须使用 **LGPL 构建**，禁止 `--enable-gpl` / `--enable-nonfree`。

@@ -60,26 +60,36 @@ function toSMB2Error(error: unknown): StorageError {
 /** SMB2/3 适配器（`@marsaud/smb2`：readdir(stats) / stat / createReadStream Range / 写流） */
 export class SMBAdapter implements StorageAdapter {
   readonly kind = 'smb' as const
-  private readonly client: SmbClient
+  /**
+   * 按用途拆三组 client（PC-709 / §14.20）：封面抽帧与目录列举不再占住播放连接。
+   * `@marsaud/smb2` 单个 client 上并发请求会互相排队，拆开后互不阻塞。
+   */
+  private readonly clients: { dir: SmbClient; media: SmbClient; cover: SmbClient }
 
   constructor(config: SMBConfig, password: string | null) {
     if (!config.host || !config.share) {
       throw new StorageError('InvalidConfig', 'SMB 连接源缺少服务器地址或共享名')
     }
-    this.client = new SMB2({
-      share: `\\\\${config.host}\\${config.share}`,
-      domain: config.domain ?? '',
-      username: config.guest ? '' : (config.username ?? ''),
-      password: config.guest ? '' : (password ?? ''),
-      port: config.port ?? 445,
-      autoCloseTimeout: 20_000
-    }) as unknown as SmbClient
+    const open = (): SmbClient =>
+      new SMB2({
+        share: `\\\\${config.host}\\${config.share}`,
+        domain: config.domain ?? '',
+        username: config.guest ? '' : (config.username ?? ''),
+        password: config.guest ? '' : (password ?? ''),
+        port: config.port ?? 445,
+        autoCloseTimeout: 20_000
+      }) as unknown as SmbClient
+    this.clients = { dir: open(), media: open(), cover: open() }
+  }
+
+  private clientOf(purpose: 'media' | 'cover' = 'media'): SmbClient {
+    return purpose === 'cover' ? this.clients.cover : this.clients.media
   }
 
   async list(dir: string, _signal?: AbortSignal): Promise<FileEntry[]> {
     const virtualDir = normalizeVirtualPath(dir)
     try {
-      const items = (await this.client.readdir(this.smbPath(virtualDir), {
+      const items = (await this.clients.dir.readdir(this.smbPath(virtualDir), {
         stats: true
       })) as unknown as SmbStats[]
       return items.map((item) => {
@@ -100,7 +110,7 @@ export class SMBAdapter implements StorageAdapter {
   async stat(path: string, _signal?: AbortSignal): Promise<StatResult> {
     const virtualPath = normalizeVirtualPath(path)
     try {
-      const stats = await this.client.stat(this.smbPath(virtualPath))
+      const stats = await this.clients.dir.stat(this.smbPath(virtualPath))
       const entry = toEntry(
         fileNameOf(virtualPath),
         virtualPath,
@@ -116,6 +126,7 @@ export class SMBAdapter implements StorageAdapter {
 
   async *readRange(path: string, options: ReadRangeOptions): AsyncGenerator<Uint8Array> {
     const virtualPath = normalizeVirtualPath(path)
+    const client = this.clientOf(options.purpose)
     yield* readRangeWithResume({
       start: options.start ?? 0,
       ...(options.end !== undefined ? { end: options.end } : {}),
@@ -123,12 +134,13 @@ export class SMBAdapter implements StorageAdapter {
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
       stallTimeoutMs: options.stallTimeoutMs ?? STALL_TIMEOUT_MS,
       canRetry: (error) => isConnectionError(error),
-      open: (offset, signal) => this.openRange(virtualPath, offset, options.end, signal)
+      open: (offset, signal) => this.openRange(client, virtualPath, offset, options.end, signal)
     })
   }
 
   /** 按 256KB 分块产出；每次重试从当前偏移续读 */
   private async openRange(
+    client: SmbClient,
     virtualPath: string,
     offset: number,
     end: number | undefined,
@@ -136,7 +148,7 @@ export class SMBAdapter implements StorageAdapter {
   ): Promise<{ stream: AsyncIterable<unknown>; total?: number; destroy: () => void }> {
     let stream: SmbReadable
     try {
-      stream = await this.client.createReadStream(this.smbPath(virtualPath), {
+      stream = await client.createReadStream(this.smbPath(virtualPath), {
         start: offset,
         ...(end !== undefined ? { end } : {})
       })
@@ -169,10 +181,13 @@ export class SMBAdapter implements StorageAdapter {
 
   async write(path: string, source: WriteSource, _length?: number): Promise<void> {
     try {
-      const stream = await this.client.createWriteStream(this.smbPath(normalizeVirtualPath(path)), {
-        start: 0,
-        flags: 'w'
-      })
+      const stream = await this.clients.dir.createWriteStream(
+        this.smbPath(normalizeVirtualPath(path)),
+        {
+          start: 0,
+          flags: 'w'
+        }
+      )
       const input = source instanceof Readable ? source : Readable.from(source)
       await pipeline(input, stream)
     } catch (error) {
@@ -182,7 +197,7 @@ export class SMBAdapter implements StorageAdapter {
 
   async move(src: string, dest: string): Promise<void> {
     try {
-      await this.client.rename(
+      await this.clients.dir.rename(
         this.smbPath(normalizeVirtualPath(src)),
         this.smbPath(normalizeVirtualPath(dest)),
         { replace: true }
@@ -195,13 +210,19 @@ export class SMBAdapter implements StorageAdapter {
   /** SMB 无服务端复制原语：读流 → 写流中转，不落本地临时文件 */
   async copy(src: string, dest: string): Promise<void> {
     try {
-      const from = await this.client.createReadStream(this.smbPath(normalizeVirtualPath(src)), {
-        start: 0
-      })
-      const to = await this.client.createWriteStream(this.smbPath(normalizeVirtualPath(dest)), {
-        start: 0,
-        flags: 'w'
-      })
+      const from = await this.clients.dir.createReadStream(
+        this.smbPath(normalizeVirtualPath(src)),
+        {
+          start: 0
+        }
+      )
+      const to = await this.clients.dir.createWriteStream(
+        this.smbPath(normalizeVirtualPath(dest)),
+        {
+          start: 0,
+          flags: 'w'
+        }
+      )
       await pipeline(from, to)
     } catch (error) {
       throw toSMB2Error(error)
@@ -211,9 +232,9 @@ export class SMBAdapter implements StorageAdapter {
   async remove(path: string): Promise<void> {
     const virtualPath = normalizeVirtualPath(path)
     try {
-      const stats = await this.client.stat(this.smbPath(virtualPath))
+      const stats = await this.clients.dir.stat(this.smbPath(virtualPath))
       if (stats.isDirectory()) await this.removeDirectory(virtualPath)
-      else await this.client.unlink(this.smbPath(virtualPath))
+      else await this.clients.dir.unlink(this.smbPath(virtualPath))
     } catch (error) {
       throw toSMB2Error(error)
     }
@@ -221,7 +242,7 @@ export class SMBAdapter implements StorageAdapter {
 
   async mkdir(path: string): Promise<void> {
     try {
-      await this.client.mkdir(this.smbPath(normalizeVirtualPath(path)))
+      await this.clients.dir.mkdir(this.smbPath(normalizeVirtualPath(path)))
     } catch (error) {
       // 已存在时 SMB 返回 OBJECT_NAME_COLLISION：按幂等成功处理
       if (/OBJECT_NAME_COLLISION/i.test((error as { code?: string }).code ?? '')) return
@@ -232,7 +253,7 @@ export class SMBAdapter implements StorageAdapter {
   async testConnection(): Promise<TestResult> {
     const startedAt = Date.now()
     try {
-      await this.client.readdir(this.smbPath('/'), { stats: true })
+      await this.clients.dir.readdir(this.smbPath('/'), { stats: true })
       return {
         ok: true,
         route: 'local',
@@ -251,21 +272,23 @@ export class SMBAdapter implements StorageAdapter {
   }
 
   dispose(): void {
-    try {
-      this.client.disconnect()
-    } catch {
-      // 连接已关闭
+    for (const client of [this.clients.dir, this.clients.media, this.clients.cover]) {
+      try {
+        client.disconnect()
+      } catch {
+        // 连接已关闭
+      }
     }
   }
 
   private async removeDirectory(virtualPath: string): Promise<void> {
-    const items = await this.client.readdir(this.smbPath(virtualPath), { stats: true })
+    const items = await this.clients.dir.readdir(this.smbPath(virtualPath), { stats: true })
     for (const item of items) {
       const child = virtualPath === '/' ? `/${item.name}` : `${virtualPath}/${item.name}`
       if (item.isDirectory()) await this.removeDirectory(child)
-      else await this.client.unlink(this.smbPath(child))
+      else await this.clients.dir.unlink(this.smbPath(child))
     }
-    await this.client.rmdir(this.smbPath(virtualPath))
+    await this.clients.dir.rmdir(this.smbPath(virtualPath))
   }
 
   private smbPath(virtualPath: string): string {

@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { api } from './lib/api'
 import { Icon, type IconName } from './lib/icons'
 import { isEditableTarget, useShortcutContext } from './lib/use-shortcuts'
+import { openLocalFiles } from './lib/open-files'
 import { useApp } from './store/app-store'
 import { usePlayer } from './store/player-store'
 import { Sidebar, navItems } from './components/Sidebar'
@@ -21,6 +22,7 @@ import { ImageViewer } from './pages/ImageViewer'
 import { BrowserPage } from './pages/BrowserPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { TransferBanner } from './components/TransferBanner'
+import { DownloadsPanel } from './components/DownloadsQueue'
 
 const IMMERSIVE_ROUTES: Array<{ id: string; icon: IconName; title: string; note: string }> = [
   {
@@ -50,7 +52,11 @@ export function App(): JSX.Element {
   const isMac = api.platform.isMac
 
   useEffect(() => {
-    void init()
+    void init().then(async () => {
+      // 启动期通过文件关联 / 命令行传来的文件：初始化完成后再取，避免事件早于订阅
+      const outcome = await api.app.takeOpenFiles()
+      if (outcome.ok && outcome.data.length > 0) openLocalFiles(outcome.data)
+    })
   }, [init])
 
   // 文件名行数下发到根节点：浏览/收藏/阅读 × 网格/列表全部即时生效
@@ -102,9 +108,28 @@ export function App(): JSX.Element {
       api.on('evt:command', ({ command }) => {
         // 鼠标侧键返回由浏览页自行处理
         if (command === 'browse-back') return
+        // 托盘播放控制：无会话时静默忽略，不打扰用户
+        if (command === 'player-toggle') {
+          const player = usePlayer.getState()
+          if (player.session) player.togglePlay()
+          return
+        }
+        if (command === 'player-next') {
+          const player = usePlayer.getState()
+          if (player.session?.next) void player.next()
+          return
+        }
         // 浏览器页的标签关闭由 M4 模块接管；其余场景 Ctrl+W 等价于关闭窗口
         if (command === 'close-tab' && useApp.getState().page === 'browser') return
         void api.app.closeWindow()
+      }),
+    []
+  )
+
+  useEffect(
+    () =>
+      api.on('evt:open-files', ({ files }) => {
+        if (files.length > 0) openLocalFiles(files)
       }),
     []
   )
@@ -144,9 +169,12 @@ export function App(): JSX.Element {
           <PageHost visible={page === 'favorites'}>
             <FavoritesPage />
           </PageHost>
-          <PageHost visible={page === 'feed'}>
-            <PlaceholderPage icon="zap" milestone="M4" note="动态聚合入口尚未实现" />
-          </PageHost>
+          {/* 动态入口默认关闭：连保活页都不创建，开启瞬间再挂载（§14.27） */}
+          {showFeed ? (
+            <PageHost visible={page === 'feed'}>
+              <PlaceholderPage icon="zap" milestone="M4" note="动态聚合入口尚未实现" />
+            </PageHost>
+          ) : null}
           <PageHost visible={page === 'browser'}>
             <BrowserPage active={page === 'browser'} />
           </PageHost>
@@ -178,6 +206,7 @@ export function App(): JSX.Element {
       ) : null}
       <PlayerLayer />
       <OpeningOverlay />
+      <DownloadsPanel />
       <Toasts />
       <ShortcutCheatSheet />
       {locked ? <LockScreen /> : null}

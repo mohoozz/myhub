@@ -225,6 +225,7 @@ function formatDate(date: Date): string {
 /** 凭据脱敏：密码 / token / URL 内嵌认证信息一律不得落盘（§5.8） */
 export function redact(message: string): string {
   return message
+    .replace(/((?:authorization)\s*[=:]\s*)(?:bearer|basic)\s+([^\s,;]+)/gi, '$1***')
     .replace(/((?:password|passwd|pwd|token|secret|authorization)\s*[=:]\s*)([^\s,;]+)/gi, '$1***')
     .replace(/(\/\/[^:/@\s]+):([^@\s]+)@/g, '$1:***@')
     .replace(/("?(?:password|token|secret)"?\s*:\s*")([^"]*)(")/gi, '$1***$3')

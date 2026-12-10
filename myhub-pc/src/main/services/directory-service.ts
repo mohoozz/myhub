@@ -1,11 +1,18 @@
 import type { Connection, DirListing, SortPreference, StatResult } from '@shared/types'
-import { DIR_CACHE_FRESH_MS, SORT_PREF_LIMIT, TRASH_DIR_NAME } from '@shared/constants'
+import {
+  DIR_CACHE_FRESH_MS,
+  LIST_CONCURRENCY,
+  SORT_PREF_LIMIT,
+  TRASH_DIR_NAME
+} from '@shared/constants'
 import { settings } from '../settings/store'
 import { database } from '../db/database'
 import { progressByDir } from '../db/records/progress'
+import { probeDurations } from '../db/records/player'
 import { sortPreferenceKey } from '@shared/sort'
-import { normalizeVirtualPath } from '../storage/path'
+import { normalizeVirtualPath, parentPath } from '../storage/path'
 import { storageErrorShape } from '../storage/errors'
+import { ConcurrencyLimiter } from '../utils/limiter'
 import { logger } from '../utils/logger'
 import { broadcast } from '../ipc/events'
 import { connections } from './connection-service'
@@ -36,6 +43,8 @@ function toListing(
  */
 class DirectoryService {
   private readonly inflight = new Map<string, Promise<DirListing>>()
+  /** 目录列举池：并发 4，封面/播放连接池独立，互不挤占（PC-709） */
+  private readonly listPool = new ConcurrencyLimiter(LIST_CONCURRENCY, 'dir-list')
 
   async list(connId: string, dir: string, refresh = false): Promise<DirListing> {
     const connection = connections.requireEnabled(connId)
@@ -81,11 +90,12 @@ class DirectoryService {
   ): Promise<DirListing> {
     const adapter = connections.factory.get(connection)
     try {
-      const raw = await adapter.list(dir)
+      const raw = await this.listPool.run(() => adapter.list(dir))
       // 回收站是挂载点根目录下的隐藏目录，不进入浏览列表
       const visible = dir === '/' ? raw.filter((entry) => entry.name !== TRASH_DIR_NAME) : raw
       // 目录层类型预判（epub 图集 / 内容嗅探）回填徽标
-      const entries = comicHints.apply(connection.id, visible)
+      const enriched = this.withDurations(connection.id, comicHints.apply(connection.id, visible))
+      const entries = enriched
       connections.dirCache.write(connection.id, dir, entries)
       const listing = toListing(connection, dir, entries, false, Date.now())
       broadcast('evt:dir-updated', listing)
@@ -112,6 +122,62 @@ class DirectoryService {
     const virtualPath = normalizeVirtualPath(path)
     const adapter = connections.factory.get(connection)
     return adapter.stat(virtualPath)
+  }
+
+  /**
+   * 列表时长回填（§14.3）：只读 `mediaProbe`，不 probe、不阻塞首屏。
+   * 指纹不一致（文件被替换过）时不贴旧时长。
+   */
+  private withDurations(
+    connectionID: string,
+    entries: DirListing['entries']
+  ): DirListing['entries'] {
+    const targets = entries.filter(
+      (entry) => !entry.isDir && (entry.mediaType === 'video' || entry.mediaType === 'audio')
+    )
+    if (targets.length === 0) return entries
+    let found: ReturnType<typeof probeDurations>
+    try {
+      found = probeDurations(
+        database.connection,
+        connectionID,
+        targets.map((entry) => entry.path)
+      )
+    } catch {
+      return entries
+    }
+    if (found.size === 0) return entries
+    return entries.map((entry) => {
+      const hit = found.get(entry.path)
+      if (!hit || hit.fileSize !== entry.size || hit.modTime !== entry.modTime) return entry
+      return { ...entry, duration: hit.duration }
+    })
+  }
+
+  /**
+   * 探测完成后把时长写回已缓存的目录列表（§14.3）：不重新列举网络目录，
+   * 命中当前展示目录时顺带广播一次，列表即时出现时长。
+   */
+  noteDuration(connId: string, rawPath: string, duration: number): void {
+    if (!Number.isFinite(duration) || duration <= 0) return
+    const filePath = normalizeVirtualPath(rawPath)
+    const dir = parentPath(filePath)
+    const cached = connections.dirCache.read(connId, dir)
+    if (!cached) return
+    let touched = false
+    const entries = cached.entries.map((entry) => {
+      if (entry.path !== filePath || entry.duration === duration) return entry
+      touched = true
+      return { ...entry, duration }
+    })
+    if (!touched) return
+    connections.dirCache.write(connId, dir, entries)
+    try {
+      const connection = connections.require(connId)
+      broadcast('evt:dir-updated', toListing(connection, dir, entries, true, cached.cachedAt))
+    } catch {
+      // 连接已禁用/删除：只更新缓存即可
+    }
   }
 
   progress(connId: string, dir: string): Record<string, { percent: number; finished: boolean }> {

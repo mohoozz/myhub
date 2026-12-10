@@ -44,6 +44,8 @@ export class PlaybackStateMachine {
   private seekTarget: number | null = null
   private seekStartedAt = 0
   private pausedBySeek = false
+  /** seek 发起前用户就是暂停态：到达目标后回到 paused，而不是一直停在 buffering */
+  private pausedBeforeSeek = false
   private didReachEnd = false
   private lastTime = 0
   private lastTimeAt = 0
@@ -61,6 +63,7 @@ export class PlaybackStateMachine {
     this.rate = 1
     this.seekTarget = null
     this.pausedBySeek = false
+    this.pausedBeforeSeek = false
     this.didReachEnd = false
     this.lastTime = 0
     this.lastTimeAt = 0
@@ -94,6 +97,7 @@ export class PlaybackStateMachine {
     this.seekTarget = clamped
     this.seekStartedAt = now
     this.pausedBySeek = pauseFirst
+    this.pausedBeforeSeek = this.phase === 'paused'
     if (pauseFirst) this.phase = 'buffering'
     return { pauseFirst, target: clamped }
   }
@@ -103,12 +107,14 @@ export class PlaybackStateMachine {
     this.didReachEnd = false
     this.seekTarget = null
     this.pausedBySeek = false
+    this.pausedBeforeSeek = false
     this.phase = 'playing'
   }
 
   userPause(): void {
     this.seekTarget = null
     this.pausedBySeek = false
+    this.pausedBeforeSeek = false
     this.phase = 'paused'
   }
 
@@ -140,12 +146,17 @@ export class PlaybackStateMachine {
         if (this.seekTarget === null) {
           this.seekTarget = this.currentTime
           this.seekStartedAt = now
+          this.pausedBeforeSeek = this.phase === 'paused'
         }
         this.phase = 'buffering'
         break
       case 'seeked':
         this.seekTarget = null
         this.pausedBySeek = false
+        // 暂停中拖进度：没有后续 playing 事件，必须回到 paused，否则菊花常驻
+        if (this.didReachEnd) this.phase = 'ended'
+        else if (this.pausedBeforeSeek) this.phase = 'paused'
+        this.pausedBeforeSeek = false
         break
       case 'waiting':
       case 'buffering':
@@ -175,11 +186,12 @@ export class PlaybackStateMachine {
           this.phase = 'playing'
           this.seekTarget = null
           this.pausedBySeek = false
+          this.pausedBeforeSeek = false
         }
         break
       case 'pause':
-        // 未缓冲 seek 期间的主动暂停回报必须抑制，否则菊花消失、进度条回弹
-        if (this.seekTarget !== null || this.phase === 'buffering') break
+        // 仅抑制“为 seek 主动暂停”期间的 pause 回报；用户自己暂停（含缓冲中暂停）必须落到 paused
+        if (this.seekTarget !== null) break
         this.phase = this.didReachEnd ? 'ended' : 'paused'
         break
       case 'ended':
@@ -203,8 +215,9 @@ export class PlaybackStateMachine {
     if (this.currentTime < target - SEEK_REACH_TOLERANCE) return
     if (this.currentTime > target + SEEK_REACH_TOLERANCE) return
     this.seekTarget = null
-    this.phase = this.pausedBySeek ? 'buffering' : 'playing'
+    this.phase = this.pausedBeforeSeek ? 'paused' : this.pausedBySeek ? 'buffering' : 'playing'
     this.pausedBySeek = false
+    this.pausedBeforeSeek = false
   }
 
   setError(message: string, detail?: string): PlayerState {
@@ -221,9 +234,17 @@ export class PlaybackStateMachine {
     if (this.seekTarget !== null && now - this.seekStartedAt > SEEK_WATCHDOG_MS) {
       this.seekTarget = null
       this.pausedBySeek = false
-      this.phase = 'playing'
-      actions.push('clear-seek', 'resume-play')
-      warning = 'seek 看门狗超时，已解除吸附并恢复播放'
+      const wasPaused = this.pausedBeforeSeek
+      this.pausedBeforeSeek = false
+      if (wasPaused) {
+        this.phase = 'paused'
+        actions.push('clear-seek')
+        warning = 'seek 看门狗超时，已解除吸附（保持暂停）'
+      } else {
+        this.phase = 'playing'
+        actions.push('clear-seek', 'resume-play')
+        warning = 'seek 看门狗超时，已解除吸附并恢复播放'
+      }
     }
 
     if (currentTime > 0) {

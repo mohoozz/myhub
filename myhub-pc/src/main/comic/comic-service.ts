@@ -35,6 +35,7 @@ import {
   sortPageNames
 } from '@shared/comic'
 import type { FileEntry, StatResult } from '@shared/types'
+import { EXTRACT_CONCURRENCY } from '@shared/constants'
 import { getAppPaths } from '../app/paths'
 import { database } from '../db/database'
 import { readComicProgress, writeComicProgress } from '../db/records/comic'
@@ -44,6 +45,7 @@ import { listEpubPageImages } from '../novel/epub'
 import { connections } from '../services/connection-service'
 import { comicHints } from '../services/hint-cache'
 import { collectBytes, mimeOfExtension } from '../utils/bytes'
+import { ConcurrencyLimiter } from '../utils/limiter'
 import { logger } from '../utils/logger'
 import {
   extensionOf,
@@ -53,43 +55,11 @@ import {
   segmentsOf
 } from '../storage/path'
 import type { StorageAdapter } from '../storage/types'
+import { isConnectionError } from '../storage/errors'
 import { comicCache } from './comic-cache'
 import { RarArchive } from './rar-reader'
 
 const THUMB_CONCURRENCY = 2
-
-class Limiter {
-  private active = 0
-  private readonly queue: Array<() => void> = []
-
-  constructor(private readonly max: number) {}
-
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    await this.acquire()
-    try {
-      return await task()
-    } finally {
-      this.release()
-    }
-  }
-
-  private acquire(): Promise<void> {
-    if (this.active < this.max) {
-      this.active += 1
-      return Promise.resolve()
-    }
-    return new Promise<void>((resolveTask) => this.queue.push(resolveTask))
-  }
-
-  private release(): void {
-    this.active -= 1
-    const next = this.queue.shift()
-    if (next) {
-      this.active += 1
-      next()
-    }
-  }
-}
 
 interface ArchiveSource {
   names?: () => Promise<string[]>
@@ -129,7 +99,7 @@ class DirSource implements ArchiveSource {
 
   read(name: string): Promise<Buffer> {
     const path = this.dir === '/' ? `/${name}` : `${this.dir}/${name}`
-    return collectBytes(this.adapter.readRange(path, {}), COMIC_PAGE_MAX_BYTES)
+    return collectBytes(this.adapter.readRange(path, { purpose: 'cover' }), COMIC_PAGE_MAX_BYTES)
   }
 
   close(): void {
@@ -181,8 +151,8 @@ function formatBytes(value: number): string {
 class ComicService {
   private readonly books = new Map<string, ComicBook>()
   private readonly sources = new Map<string, SourceEntry>()
-  private readonly extract = new Limiter(3)
-  private readonly thumbs = new Limiter(THUMB_CONCURRENCY)
+  private readonly extract = new ConcurrencyLimiter(EXTRACT_CONCURRENCY, 'comic-extract')
+  private readonly thumbs = new ConcurrencyLimiter(THUMB_CONCURRENCY, 'comic-thumb')
   private readonly progressAt = new Map<string, number>()
 
   private adapterOf(connId: string): StorageAdapter {
@@ -466,32 +436,39 @@ class ComicService {
       }
     }
 
-    return this.extract.run(async () => {
-      // 并发排队后二次确认，避免同一页重复解压
-      const again = comicCache.readPage(book, page)
-      if (again) {
+    try {
+      return await this.extract.run(async () => {
+        // 并发排队后二次确认，避免同一页重复解压
+        const again = comicCache.readPage(book, page)
+        if (again) {
+          return {
+            index,
+            url: again.url,
+            mime: mimeOfExtension(extensionOf(page.src)),
+            ...(again.width ? { width: again.width } : {}),
+            ...(again.height ? { height: again.height } : {}),
+            cached: true
+          }
+        }
+        const source = await this.acquireSource(book)
+        const bytes = await source.read(page.src)
+        if (bytes.length > COMIC_PAGE_MAX_BYTES) throw new Error('页面图片过大，已跳过')
+        const written = comicCache.writePage(book, page, bytes)
         return {
           index,
-          url: again.url,
+          url: written.url,
           mime: mimeOfExtension(extensionOf(page.src)),
-          ...(again.width ? { width: again.width } : {}),
-          ...(again.height ? { height: again.height } : {}),
-          cached: true
+          ...(written.width ? { width: written.width } : {}),
+          ...(written.height ? { height: written.height } : {}),
+          cached: false
         }
+      })
+    } catch (error) {
+      if (isConnectionError(error)) {
+        throw new Error('离线且未缓存：该页需联网后再打开')
       }
-      const source = await this.acquireSource(book)
-      const bytes = await source.read(page.src)
-      if (bytes.length > COMIC_PAGE_MAX_BYTES) throw new Error('页面图片过大，已跳过')
-      const written = comicCache.writePage(book, page, bytes)
-      return {
-        index,
-        url: written.url,
-        mime: mimeOfExtension(extensionOf(page.src)),
-        ...(written.width ? { width: written.width } : {}),
-        ...(written.height ? { height: written.height } : {}),
-        cached: false
-      }
-    })
+      throw error
+    }
   }
 
   async thumb(connId: string, rawPath: string, rawIndex: number): Promise<ComicThumbResult | null> {

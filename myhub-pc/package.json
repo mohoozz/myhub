@@ -7,7 +7,7 @@
   "license": "MIT",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "electron-vite dev",
@@ -26,14 +26,17 @@
     "icons": "node scripts/generate-icons.mjs",
     "binaries": "node scripts/fetch-binaries.mjs",
     "licenses": "node scripts/check-licenses.mjs",
+    "licenses:build": "node scripts/build-licenses.mjs",
     "ci": "node scripts/ci.mjs",
-    "package": "npm run build && electron-builder",
-    "package:dir": "npm run build && electron-builder --dir"
+    "package": "npm run build && npm run licenses:build && electron-builder",
+    "package:dir": "npm run build && npm run licenses:build && electron-builder --dir",
+    "audit": "npm audit --omit=dev --audit-level=high"
   },
   "dependencies": {
     "@marsaud/smb2": "^0.18.0",
     "better-sqlite3": "^13.2.0",
-    "fast-xml-parser": "^4.5.1",
+    "electron-updater": "^6.8.11",
+    "fast-xml-parser": "^5.12.1",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
@@ -43,19 +46,18 @@
     "@types/react-dom": "^18.3.5",
     "@typescript-eslint/eslint-plugin": "^8.19.1",
     "@typescript-eslint/parser": "^8.19.1",
-    "@vitejs/plugin-react": "^4.3.4",
-    "@vitest/coverage-v8": "^2.1.9",
-    "electron": "^38.8.6",
-    "electron-builder": "^25.1.8",
-    "electron-vite": "^4.0.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
     "eslint": "^9.17.0",
     "eslint-plugin-react-hooks": "^5.1.0",
     "prettier": "^3.4.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.1",
     "typescript": "^5.7.2",
-    "vite": "^5.4.20",
-    "vitest": "^2.1.8"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }

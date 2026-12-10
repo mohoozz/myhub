@@ -41,6 +41,7 @@ function create(): BrowserWindow {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      webSecurity: true,
       spellcheck: false
     }
   })

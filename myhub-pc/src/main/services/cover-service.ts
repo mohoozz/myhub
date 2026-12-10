@@ -4,10 +4,20 @@ import { join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Connection, CoverResult } from '@shared/types'
-import { COVER_CONCURRENCY, COVER_FAIL_COOLDOWN_MS, COVER_MAX_BYTES } from '@shared/constants'
+import {
+  COVER_CONCURRENCY,
+  COVER_FAIL_COOLDOWN_MS,
+  COVER_MAX_BYTES,
+  COVER_TIMEOUT_MS,
+  FRAME_TIMEOUT_MS
+} from '@shared/constants'
 import { getAppPaths } from '../app/paths'
+import { cacheManager } from '../cache/cache-runtime'
+import { recordCacheHit } from '../cache/metrics'
 import { connections } from './connection-service'
 import { segmentsOf } from '../storage/path'
+import { withHardTimeout } from '../utils/async'
+import { ConcurrencyLimiter } from '../utils/limiter'
 import { logger } from '../utils/logger'
 
 const execFileAsync = promisify(execFile)
@@ -47,11 +57,19 @@ function extractMp4Cover(buffer: Buffer): Buffer | null {
 }
 
 /** 读取 top-level atom 以定位 moov（mov 可能放在文件末尾） */
-async function readMoov(connId: string, path: string, size: number): Promise<Buffer | null> {
+async function readMoov(
+  connId: string,
+  path: string,
+  size: number,
+  signal: AbortSignal
+): Promise<Buffer | null> {
   const adapter = connections.factory.get(connections.require(connId))
   let offset = 0
   while (offset + 16 <= size) {
-    const header = await collect(adapter.readRange(path, { start: offset, end: offset + 15 }))
+    if (signal.aborted) return null
+    const header = await collect(
+      adapter.readRange(path, { start: offset, end: offset + 15, purpose: 'cover', signal })
+    )
     if (header.length < 8) return null
     const atomSize = header.readUInt32BE(0)
     const type = header.toString('ascii', 4, 8)
@@ -60,7 +78,7 @@ async function readMoov(connId: string, path: string, size: number): Promise<Buf
     if (type === 'moov') {
       if (realSize > 32 * 1024 * 1024) return null
       const end = Math.min(size - 1, offset + realSize - 1)
-      return collect(adapter.readRange(path, { start: offset, end }))
+      return collect(adapter.readRange(path, { start: offset, end, purpose: 'cover', signal }))
     }
     offset += realSize
   }
@@ -76,34 +94,25 @@ async function collect(source: AsyncIterable<Uint8Array>): Promise<Buffer> {
 /**
  * 封面服务（PC-102）：内存 + 磁盘双缓存、in-flight 去重、并发 6、
  * 失败 30s 冷却；封面加载失败绝不影响点击进入。
+ *
+ * 资源池异常安全（PC-709）：许可在 `finally` 归还；整体生成 30s 硬超时，
+ * 单次 ffmpeg 抽帧 12s；超时采用非结构化竞速——立即释放许可，挂死任务不再拖住队列。
  */
 class CoverService {
   private readonly memory = new Map<string, MemoryEntry>()
   private readonly failed = new Map<string, number>()
   private readonly inflight = new Map<string, Promise<CoverResult | null>>()
-  private active = 0
-  private readonly queue: Array<() => void> = []
-
-  private async acquire(): Promise<void> {
-    if (this.active < COVER_CONCURRENCY) {
-      this.active += 1
-      return
-    }
-    await new Promise<void>((resolveTask) => this.queue.push(resolveTask))
-    this.active += 1
-  }
-
-  private release(): void {
-    this.active -= 1
-    const next = this.queue.shift()
-    if (next) next()
-  }
+  private readonly pool = new ConcurrencyLimiter(COVER_CONCURRENCY, 'cover')
 
   private cachedFile(key: string): string | null {
     for (const ext of COVER_EXTS) {
       const file = join(getAppPaths().thumbnailsDir, `${key}.${ext}`)
-      if (existsSync(file)) return file
+      if (existsSync(file)) {
+        recordCacheHit('thumbnails', true)
+        return file
+      }
     }
+    recordCacheHit('thumbnails', false)
     return null
   }
 
@@ -131,9 +140,30 @@ class CoverService {
     if (pending) return pending
 
     const task = (async (): Promise<CoverResult | null> => {
-      await this.acquire()
+      const stats = this.pool.stats()
+      if (stats.pending >= 24) {
+        logger.warn('cache', `封面池排队 ${stats.pending}（占用 ${stats.active}/${stats.max}）`)
+      }
+      await this.pool.acquire()
       try {
-        const result = await this.generate(connId, path, key)
+        // 硬超时同时级联中止：超时后 abort 掉读流/ffmpeg，避免挂死任务继续占带宽与句柄
+        const controller = new AbortController()
+        const outcome = await withHardTimeout(
+          this.generate(connId, path, key, controller.signal),
+          COVER_TIMEOUT_MS,
+          () => {
+            controller.abort()
+            logger.warn(
+              'cache',
+              `封面打点硬超时（${COVER_TIMEOUT_MS}ms），已中止并释放许可：${path}`
+            )
+          }
+        )
+        if (outcome.timedOut) {
+          this.failed.set(key, Date.now() + COVER_FAIL_COOLDOWN_MS)
+          return null
+        }
+        const result = outcome.value
         if (!result) {
           this.failed.set(key, Date.now() + COVER_FAIL_COOLDOWN_MS)
           return null
@@ -148,7 +178,7 @@ class CoverService {
         )
         return null
       } finally {
-        this.release()
+        this.pool.release()
       }
     })()
 
@@ -160,7 +190,12 @@ class CoverService {
     }
   }
 
-  private async generate(connId: string, path: string, key: string): Promise<CoverResult | null> {
+  private async generate(
+    connId: string,
+    path: string,
+    key: string,
+    signal: AbortSignal
+  ): Promise<CoverResult | null> {
     const connection = connections.require(connId)
     const adapter = connections.factory.get(connection)
     const info = await adapter.stat(path)
@@ -169,29 +204,31 @@ class CoverService {
     // 图片：直接转存到封面缓存（大图跳过，避免缓存膨胀）
     if (info.mediaType === 'image') {
       if (info.size > COVER_MAX_BYTES) return null
-      const bytes = await collect(adapter.readRange(path, {}))
+      const bytes = await collect(adapter.readRange(path, { purpose: 'cover', signal }))
       const ext = imageExtOf(bytes)
       if (!ext) return null
       const file = join(getAppPaths().thumbnailsDir, `${key}.${ext}`)
       writeFileSync(file, bytes)
+      cacheManager.scheduleEnforce('thumbnails')
       return { url: `app://cover/${key}.${ext}` }
     }
 
     // MP4 内嵌 covr 直取
     if (info.mediaType === 'video' && ['mp4', 'm4v', 'mov'].includes(info.ext)) {
-      const moov = await readMoov(connId, path, info.size)
+      const moov = await readMoov(connId, path, info.size, signal)
       const cover = moov ? extractMp4Cover(moov) : null
       if (cover) {
         const ext = imageExtOf(cover) ?? 'jpg'
         const file = join(getAppPaths().thumbnailsDir, `${key}.${ext}`)
         writeFileSync(file, cover)
+        cacheManager.scheduleEnforce('thumbnails')
         return { url: `app://cover/${key}.${ext}` }
       }
     }
 
     // ffmpeg 首帧抽图（仅本地连接可交给 ffmpeg 直接读取）
     if (info.mediaType === 'video' && connection.type === 'local') {
-      const result = await this.extractWithFfmpeg(connection, path, key)
+      const result = await this.extractWithFfmpeg(connection, path, key, signal)
       if (result) return result
     }
     return null
@@ -200,7 +237,8 @@ class CoverService {
   private async extractWithFfmpeg(
     connection: Connection,
     path: string,
-    key: string
+    key: string,
+    signal: AbortSignal
   ): Promise<CoverResult | null> {
     if (!('path' in connection.config)) return null
     const binary = ffmpegPath()
@@ -211,9 +249,16 @@ class CoverService {
       await execFileAsync(
         binary,
         ['-y', '-ss', '0', '-i', input, '-frames:v', '1', '-vf', 'scale=320:-2', output],
-        { timeout: 15_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }
+        {
+          timeout: FRAME_TIMEOUT_MS,
+          windowsHide: true,
+          maxBuffer: 4 * 1024 * 1024,
+          // 超时级联：abort 时直接杀掉 ffmpeg，不留孤儿进程
+          signal
+        }
       )
       if (!existsSync(output)) return null
+      cacheManager.scheduleEnforce('thumbnails')
       return { url: `app://cover/${key}.jpg` }
     } catch {
       return null

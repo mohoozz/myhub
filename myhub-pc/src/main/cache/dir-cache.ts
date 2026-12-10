@@ -12,6 +12,7 @@ import {
 import { join } from 'node:path'
 import type { FileEntry } from '@shared/types'
 import type { AppLogger } from '../utils/logger'
+import { recordCacheHit } from './metrics'
 
 export interface CachedListing {
   connId: string
@@ -47,12 +48,20 @@ export class DirCache {
 
   read(connId: string, dir: string): CachedListing | null {
     const file = this.fileFor(connId, dir)
-    if (!existsSync(file)) return null
+    if (!existsSync(file)) {
+      recordCacheHit('directoryListings', false)
+      return null
+    }
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as CachedListing
-      if (!Array.isArray(parsed.entries)) return null
+      if (!Array.isArray(parsed.entries)) {
+        recordCacheHit('directoryListings', false)
+        return null
+      }
+      recordCacheHit('directoryListings', true)
       return parsed
     } catch {
+      recordCacheHit('directoryListings', false)
       return null
     }
   }

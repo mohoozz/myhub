@@ -8,6 +8,7 @@ import {
   listFavorites,
   updateFavoritePath
 } from '../db/records/favorites'
+import { probeDurations } from '../db/records/player'
 import { fileNameOf, normalizeVirtualPath } from '../storage/path'
 import { broadcast } from '../ipc/events'
 import { logger } from '../utils/logger'
@@ -16,11 +17,50 @@ import { connections } from './connection-service'
 /** 文件收藏（PC-107）：全局唯一数据源 + `evt:favorites-changed` 实时同步 */
 class FavoriteService {
   list(): FavoriteItem[] {
-    return listFavorites(database.connection)
+    const items = listFavorites(database.connection)
+    if (items.length === 0 || !database.isOpen()) return items
+    // §14.3：已探测过的音视频补上时长（按连接分组，一次查询一组）
+    const groups = new Map<string, FavoriteItem[]>()
+    for (const item of items) {
+      if (item.isDir || (item.mediaType !== 'video' && item.mediaType !== 'audio')) continue
+      const bucket = groups.get(item.connectionID)
+      if (bucket) bucket.push(item)
+      else groups.set(item.connectionID, [item])
+    }
+    if (groups.size === 0) return items
+    for (const [connectionID, group] of groups) {
+      try {
+        const found = probeDurations(
+          database.connection,
+          connectionID,
+          group.map((item) => item.filePath)
+        )
+        for (const item of group) {
+          const hit = found.get(item.filePath)
+          if (!hit || hit.fileSize !== item.size || hit.modTime !== item.modTime) continue
+          item.duration = hit.duration
+        }
+      } catch {
+        // 查询失败不影响收藏列表本身
+      }
+    }
+    return items
   }
 
   private publish(): void {
     broadcast('evt:favorites-changed', this.list())
+  }
+
+  /** 外部写入收藏行后主动广播（撤销回插等） */
+  refresh(): void {
+    this.publish()
+  }
+
+  /** 探测完成补上时长（§14.3）：仅该路径已收藏时广播，避免无谓 IPC */
+  noteDuration(connId: string, rawPath: string, duration: number): void {
+    if (!database.isOpen() || !Number.isFinite(duration) || duration <= 0) return
+    if (!findFavorite(database.connection, connId, normalizeVirtualPath(rawPath))) return
+    this.publish()
   }
 
   toggle(
@@ -28,7 +68,8 @@ class FavoriteService {
     rawPath: string,
     mediaType: MediaType,
     size: number,
-    isDir: boolean
+    isDir: boolean,
+    modTime = 0
   ): { favorited: boolean } {
     connections.require(connId)
     const path = normalizeVirtualPath(rawPath)
@@ -45,6 +86,7 @@ class FavoriteService {
       filePath: path,
       mediaType,
       size,
+      modTime,
       name: fileNameOf(path),
       isDir,
       createdAt: Date.now()

@@ -47,6 +47,8 @@ export interface FileEntry {
    * 压缩包与 epub 的图集抽样判定在漫画阅读里程碑补齐，M0 仅按扩展名给文件级徽标。
    */
   hint?: EntryHint
+  /** 音视频时长（秒）；仅当 mediaProbe 已有匹配指纹的探测结果时回填（§14.3） */
+  duration?: number
 }
 
 export interface StatResult extends FileEntry {
@@ -273,7 +275,11 @@ export interface FavoriteItem {
   isDir: boolean
   mediaType: MediaType
   size: number
+  /** epoch ms；收藏时的文件指纹，用于与浏览 / 阅读页共用封面缓存 */
+  modTime: number
   createdAt: number
+  /** 音视频时长（秒）；来自 mediaProbe，探测过后才有（§14.3） */
+  duration?: number
 }
 
 export type TransferKind = 'upload' | 'download' | 'move' | 'copy' | 'delete'

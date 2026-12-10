@@ -3,6 +3,8 @@ import { existsSync, statSync } from 'node:fs'
 import { APP_ID, APP_NAME } from '@shared/constants'
 import type { SettingsKey } from '@shared/settings'
 import { getAppPaths } from './paths'
+import { markQuitting } from './quit-state'
+import { queueOpenFiles } from './open-files'
 import { logger } from '../utils/logger'
 import { installCrashHandlers, registerProcessGoneLogging } from '../utils/crash'
 import { database } from '../db/database'
@@ -15,14 +17,22 @@ import { registerHandlers } from '../ipc/with-invoke'
 import { broadcast } from '../ipc/events'
 import { createMainWindow, focusMainWindow, getMainWindow } from '../window/main-window'
 import { closeLoadingWindow, createLoadingWindow } from '../window/loading-window'
+import { createTray, destroyTray, refreshTray } from '../window/tray'
+import { watchDisplays } from '../window/display'
 import { registerAppProtocol } from './protocol'
 import { players } from '../player/player-service'
 import { browsers } from '../browser/browser-service'
+import { cacheManager } from '../cache/cache-runtime'
+import { mediaIndex } from '../cache/media-index'
+import { downloads } from '../services/download-service'
+import { updates } from '../services/update-service'
 
 let quitting = false
 let lastFocusProbeAt = 0
+/** 进程启动时间：用于首屏就绪基线日志（<2.5s 目标） */
+const bootStartedAt = Date.now()
 
-/** 从第二实例命令行提取真实存在的文件参数（M0 仅转发，打开能力随 M1 落地） */
+/** 从命令行提取真实存在的文件参数（文件关联 / 拖到图标上打开） */
 function fileArgsFrom(argv: string[]): string[] {
   const start = app.isPackaged ? 1 : 2
   return argv.slice(start).filter((arg) => {
@@ -57,9 +67,15 @@ export async function bootstrap(): Promise<void> {
 
   app.on('second-instance', (_event, argv) => {
     focusMainWindow()
-    const files = fileArgsFrom(argv)
-    if (files.length > 0) broadcast('evt:open-files', { files })
+    queueOpenFiles(fileArgsFrom(argv))
   })
+
+  // macOS 文件关联：Finder 双击文件在 ready 前后都可能触发，统一排队到窗口可接收
+  app.on('open-file', (event, path) => {
+    event.preventDefault()
+    queueOpenFiles([path])
+  })
+  queueOpenFiles(fileArgsFrom(process.argv))
 
   const paths = getAppPaths()
   logger.init({
@@ -102,16 +118,30 @@ export async function bootstrap(): Promise<void> {
   database.backup(paths.backupDir, logger)
   vault.init(database.connection, logger)
   appLock.normalize()
+  // 七分区缓存：建目录 + 迁移旧目录，随后异步跑一次全局兜底淘汰（PC-605）
+  cacheManager.warmup()
   connections.init(paths.dirListingsDir)
 
   watchSettings()
   registerHandlers(createHandlers(getMainWindow))
 
-  createMainWindow()
+  const mainWin = createMainWindow()
+  mainWin.once('ready-to-show', () => {
+    logger.info('lifecycle', `首屏就绪耗时 ${Date.now() - bootStartedAt}ms（目标 ≤2500ms）`)
+  })
   players.bindWindow(getMainWindow)
+  // 系统托盘（PC-601）：常驻，点击切换显示；关闭到托盘由 window.closeToTray 控制
+  createTray()
+  mainWin.on('show', () => refreshTray())
+  mainWin.on('hide', () => refreshTray())
+  watchDisplays()
   // 浏览器内核在数据库就绪后启动：会话懒恢复 + 首次预置快捷入口
   browsers.bindWindow(getMainWindow)
   browsers.init()
+  // 离线下载队列：恢复上次排队/续传（PC-606）
+  downloads.init()
+  // 自动更新：打包后延迟检查，未配置更新源时静默降级
+  updates.init()
 
   // 重启重判连接状态（浏览过程中不自动改判，见 PC-101）
   void connections.retestAll().catch((error) => {
@@ -124,6 +154,8 @@ export async function bootstrap(): Promise<void> {
   powerMonitor.on('resume', () => {
     logger.info('lifecycle', '系统从休眠唤醒，清除所有连接源的路由锁定')
     connections.invalidateRoutes()
+    // 回环代理监听可能被系统回收：必须真实探活，重建并换端口复用 reader/分片
+    void players.revalidateProxy()
   })
 
   // 锁屏即上锁（PC-505）：仅在启用应用锁且开启「锁定时上锁」时生效
@@ -140,6 +172,8 @@ export async function bootstrap(): Promise<void> {
       lastFocusProbeAt = now
       connections.invalidateRoutes()
     }
+    // 播放会话存在时聚焦必探活回环代理（PC-709）
+    void players.revalidateProxy()
   })
 
   app.on('activate', () => {
@@ -154,13 +188,17 @@ export async function bootstrap(): Promise<void> {
   app.on('before-quit', () => {
     if (quitting) return
     quitting = true
+    markQuitting()
     logger.info('lifecycle', '应用退出，开始清理')
     globalShortcut.unregisterAll()
     // 播放会话终止彻底：杀子进程 + 掐请求 + 注销代理会话（§4.1）
     void players.dispose()
+    downloads.dispose()
     browsers.flushSession()
+    mediaIndex.flush()
     settings.flush()
     connections.dispose()
+    destroyTray()
     database.close()
   })
 }

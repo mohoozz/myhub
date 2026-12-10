@@ -50,6 +50,54 @@ export function writeProbe(
   ).run(connectionID, filePath, fileSize, modTime, JSON.stringify(probe))
 }
 
+export interface ProbeFingerprint {
+  fileSize: number
+  modTime: number
+  duration: number
+}
+
+/**
+ * 批量取「已探测过」的时长（§14.3 列表显示时长）。
+ * 只读 SQLite，不发网络请求；调用方拿指纹比对条目，避免把过期结果贴上去。
+ */
+export function probeDurations(
+  db: SqlDatabase,
+  connectionID: string,
+  paths: string[]
+): Map<string, ProbeFingerprint> {
+  const result = new Map<string, ProbeFingerprint>()
+  if (paths.length === 0) return result
+  const chunk = 180
+  for (let offset = 0; offset < paths.length; offset += chunk) {
+    const slice = paths.slice(offset, offset + chunk)
+    const marks = slice.map(() => '?').join(', ')
+    const rows = db
+      .prepare(
+        `SELECT filePath, fileSize, modTime, probeJSON FROM mediaProbe
+         WHERE connectionID = ? AND filePath IN (${marks})`
+      )
+      .all<{ filePath: string; fileSize: number; modTime: number; probeJSON: string }>(
+        connectionID,
+        ...slice
+      )
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.probeJSON) as Partial<MediaProbe>
+        const duration = Number(parsed?.duration)
+        if (!Number.isFinite(duration) || duration <= 0) continue
+        result.set(row.filePath, {
+          fileSize: row.fileSize,
+          modTime: row.modTime,
+          duration
+        })
+      } catch {
+        // 坏行跳过，不影响其他条目
+      }
+    }
+  }
+  return result
+}
+
 export function deleteProbePath(db: SqlDatabase, connectionID: string, path: string): void {
   db.prepare('DELETE FROM mediaProbe WHERE connectionID = ? AND filePath = ?').run(
     connectionID,

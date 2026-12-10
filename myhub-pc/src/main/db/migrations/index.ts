@@ -154,7 +154,52 @@ const v2FavoriteMeta: Migration = {
   }
 }
 
-export const MIGRATIONS: readonly Migration[] = [v1Initial, v2FavoriteMeta]
+/**
+ * v3_download_queue：离线下载队列补展示与断点续传字段（PC-606）。
+ * 原有列保留兼容，新增列均有默认值，旧数据不需要回填。
+ */
+const v3DownloadQueue: Migration = {
+  version: 3,
+  name: 'v3_download_queue',
+  up: (db) => {
+    // 极旧 / 被外部工具裁剪过的库可能没有该表：跳过，交给后续结构自检按基线重建
+    if (!tableExists(db, 'downloadTask')) return
+    if (!hasColumn(db, 'downloadTask', 'name')) {
+      db.exec(`ALTER TABLE downloadTask ADD COLUMN name TEXT NOT NULL DEFAULT ''`)
+    }
+    if (!hasColumn(db, 'downloadTask', 'bytesReceived')) {
+      db.exec(`ALTER TABLE downloadTask ADD COLUMN bytesReceived INTEGER NOT NULL DEFAULT 0`)
+    }
+    if (!hasColumn(db, 'downloadTask', 'bytesTotal')) {
+      db.exec(`ALTER TABLE downloadTask ADD COLUMN bytesTotal INTEGER NOT NULL DEFAULT 0`)
+    }
+    if (!hasColumn(db, 'downloadTask', 'error')) {
+      db.exec(`ALTER TABLE downloadTask ADD COLUMN error TEXT NOT NULL DEFAULT ''`)
+    }
+  }
+}
+
+/**
+ * v4_favorite_mod_time：收藏补文件修改时间指纹，
+ * 让收藏页封面与浏览 / 阅读页共用同一缓存键（§14.2 三页同源）。
+ */
+const v4FavoriteModTime: Migration = {
+  version: 4,
+  name: 'v4_favorite_mod_time',
+  up: (db) => {
+    if (!tableExists(db, 'favorite')) return
+    if (!hasColumn(db, 'favorite', 'modTime')) {
+      db.exec(`ALTER TABLE favorite ADD COLUMN modTime INTEGER NOT NULL DEFAULT 0`)
+    }
+  }
+}
+
+export const MIGRATIONS: readonly Migration[] = [
+  v1Initial,
+  v2FavoriteMeta,
+  v3DownloadQueue,
+  v4FavoriteModTime
+]
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0
 
@@ -176,7 +221,12 @@ const REQUIRED_TABLES = [
 /** 本端代码实际依赖的列（由后续迁移补上的字段） */
 const REQUIRED_COLUMNS: readonly (readonly [string, string])[] = [
   ['favorite', 'name'],
-  ['favorite', 'isDir']
+  ['favorite', 'isDir'],
+  ['favorite', 'modTime'],
+  ['downloadTask', 'name'],
+  ['downloadTask', 'bytesReceived'],
+  ['downloadTask', 'bytesTotal'],
+  ['downloadTask', 'error']
 ]
 
 function tableExists(db: SqlDatabase, table: string): boolean {

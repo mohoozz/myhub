@@ -44,13 +44,16 @@ function userVersion(db: SqlDatabase): number {
 describe('migrate', () => {
   it('空库一次建到最新版本', () => {
     const db = openMemory()
-    expect(migrate(db)).toBe(2)
-    expect(userVersion(db)).toBe(2)
+    expect(migrate(db)).toBe(4)
+    expect(userVersion(db)).toBe(4)
     const tables = tableNames(db)
     for (const table of ['connection', 'credential', 'favorite', 'mediaProbe', 'novelIndex']) {
       expect(tables).toContain(table)
     }
-    expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir']))
+    expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir', 'modTime']))
+    expect(columnsOf(db, 'downloadTask')).toEqual(
+      expect.arrayContaining(['name', 'bytesReceived', 'bytesTotal', 'error'])
+    )
     db.close()
   })
 
@@ -81,10 +84,10 @@ describe('migrate', () => {
       PRAGMA user_version = 6;
     `)
 
-    expect(migrate(db)).toBe(2)
-    expect(userVersion(db)).toBe(2)
+    expect(migrate(db)).toBe(4)
+    expect(userVersion(db)).toBe(4)
     expect(tableNames(db)).toEqual(expect.arrayContaining(['credential', 'mediaProbe', 'feedItem']))
-    expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir']))
+    expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir', 'modTime']))
 
     const favorite = db
       .prepare('SELECT name, isDir, filePath FROM favorite WHERE id = ?')
@@ -104,7 +107,7 @@ describe('migrate', () => {
     db.close()
   })
 
-  it('v1 库正常升级到 v2', () => {
+  it('v1 库正常升级到最新版本', () => {
     const db = openMemory()
     db.exec(`
       CREATE TABLE favorite (
@@ -117,8 +120,11 @@ describe('migrate', () => {
       );
       PRAGMA user_version = 1;
     `)
-    expect(migrate(db)).toBe(2)
-    expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir']))
+    expect(migrate(db)).toBe(4)
+    expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir', 'modTime']))
+    expect(columnsOf(db, 'downloadTask')).toEqual(
+      expect.arrayContaining(['name', 'bytesReceived', 'bytesTotal', 'error'])
+    )
     db.close()
   })
 })

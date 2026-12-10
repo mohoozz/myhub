@@ -65,6 +65,13 @@ export interface PlayerSubtitleTrack {
   url?: string
 }
 
+/** 字幕读取结果（§14.21）：cue 列表 + 字幕声明的字体族（供渲染层检测缺字体） */
+export interface SubtitleReadResult {
+  cues: SubtitleCue[]
+  /** ASS/SSA 的 Style Fontname 与 `\fn` 覆盖；其他格式为空数组 */
+  fonts: string[]
+}
+
 export interface PlayerAudioTrack {
   index: number
   label: string

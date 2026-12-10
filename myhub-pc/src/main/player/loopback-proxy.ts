@@ -12,6 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect } from 'node:net'
 import { basename } from 'node:path'
 import type { CachedRangeReader } from './cached-range-reader'
+import { REMUX_START_TIMEOUT_MS } from '@shared/constants'
 import type { AppLogger } from '../utils/logger'
 
 export interface ProxySession {
@@ -133,6 +134,17 @@ export class LoopbackProxy {
     this.remuxes.delete(sessionId)
   }
 
+  /** 会话已死（重封装超时等）：取消预取/在途读流后注销，避免僵尸会话继续吃带宽 */
+  private releaseSession(sessionId: string): void {
+    const session = this.sessions.get(sessionId)
+    try {
+      session?.reader.cancel()
+    } catch {
+      // 取消失败不影响注销
+    }
+    this.unregisterSession(sessionId)
+  }
+
   registerRemux(sessionId: string, factory: RemuxFactory | null): void {
     if (factory) this.remuxes.set(sessionId, factory)
     else this.remuxes.delete(sessionId)
@@ -185,11 +197,14 @@ export class LoopbackProxy {
   /** 探活失败即重启并更换端口（PC-203 代理自愈） */
   async ensureAlive(): Promise<boolean> {
     if (!this.isRunning) {
+      this.logger.warn('network-route', '回环代理未运行，重建监听')
       await this.restart()
       return true
     }
     const alive = await this.probe()
     if (alive) return true
+    // 僵尸监听：端口被系统回收后 connect 立即失败；重建即换端口，会话/reader 保持不变
+    this.logger.warn('network-route', '回环代理探活失败（僵尸监听），重建监听并更换端口')
     await this.restart()
     return true
   }
@@ -380,11 +395,32 @@ export class LoopbackProxy {
         res.end()
         return
       }
-      for await (const chunk of remux.stream) {
-        if (controller.signal.aborted) break
-        if (!res.write(chunk)) await waitDrain(res, controller.signal)
+      // 首块硬超时：ffmpeg 卡在探测/解码时立刻杀子进程，避免菊花常转。
+      // 同时级联注销会话并取消读流：超时说明这次重封装已经死掉，留着会话只会让后续
+      // 请求继续命中同一组坏状态（§14.20）。
+      let startTimer: NodeJS.Timeout | undefined = setTimeout(() => {
+        this.logger.warn(
+          'player-remux',
+          `重封装 ${REMUX_START_TIMEOUT_MS}ms 未出首块，注销会话并释放读流`
+        )
+        this.releaseSession(sessionId)
+        cleanup()
+        if (!res.headersSent) this.fail(res, 502, '重封装启动超时')
+        else res.destroy()
+      }, REMUX_START_TIMEOUT_MS)
+      try {
+        for await (const chunk of remux.stream) {
+          if (startTimer) {
+            clearTimeout(startTimer)
+            startTimer = undefined
+          }
+          if (controller.signal.aborted) break
+          if (!res.write(chunk)) await waitDrain(res, controller.signal)
+        }
+        res.end()
+      } finally {
+        if (startTimer) clearTimeout(startTimer)
       }
-      res.end()
     } catch (error) {
       this.onError?.(error)
       if (!res.headersSent) this.fail(res, 502, '重封装失败')

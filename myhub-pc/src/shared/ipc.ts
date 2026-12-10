@@ -10,7 +10,7 @@ import type {
   PlayerState,
   PlayerSubtitleTrack,
   PlayerTier,
-  SubtitleCue
+  SubtitleReadResult
 } from './player'
 import type {
   NovelChapterContent,
@@ -59,19 +59,43 @@ import type {
   TransferState,
   TrashEntry
 } from './types'
+import type { DownloadAddResult, DownloadQueueSnapshot, DownloadTaskView } from './downloads'
 
-export type CachePartition = 'dirListings' | 'thumbnails' | 'comics' | 'novels' | 'all'
+/** 内容缓存七分区（PC-605 / 需求 §5.5） */
+export type CachePartitionId =
+  | 'mediaSegments'
+  | 'mediaRemux'
+  | 'comicPages'
+  | 'thumbnails'
+  | 'novelChapters'
+  | 'novelIndexes'
+  | 'directoryListings'
+
+export type CachePartition = CachePartitionId | 'all'
 
 export interface CachePartitionUsage {
-  id: CachePartition
+  id: CachePartitionId
   label: string
   bytes: number
   files: number
+  /** 该分区配额（字节），跨分区总量仍受统一上限兜底 */
+  quotaBytes: number
+}
+
+export interface CacheMetric {
+  id: CachePartitionId
+  label: string
+  hits: number
+  misses: number
+  /** 命中率 0~1；无访问时为 0 */
+  hitRate: number
 }
 
 export interface CacheUsage {
   totalBytes: number
+  limitBytes: number
   partitions: CachePartitionUsage[]
+  metrics: CacheMetric[]
 }
 
 /** 数据目录 + 缓存目录占用（PC-507 关于页） */
@@ -88,11 +112,16 @@ export interface LicenseFile {
   bytes: number
 }
 
-/** 检查更新结果（PC-507）：未配置 electron-updater 时优雅降级为 unsupported */
+/** 检查更新结果（PC-507 / PC-606）：未配置更新源时优雅降级为 unsupported */
 export interface UpdateCheckResult {
-  status: 'latest' | 'available' | 'unsupported' | 'error'
+  status:
+    'checking' | 'latest' | 'available' | 'downloading' | 'downloaded' | 'unsupported' | 'error'
   currentVersion: string
   latestVersion?: string
+  /** 下载进度 0~1（仅 downloading 状态） */
+  percent?: number
+  /** 已下载完成，可重启安装 */
+  canInstall?: boolean
   message: string
 }
 
@@ -138,6 +167,22 @@ export interface IpcRequests {
   'app:licenses': { req: void; res: LicenseFile[] }
   'app:openLicense': { req: { path: string }; res: void }
   'app:checkUpdates': { req: void; res: UpdateCheckResult }
+  'app:downloadUpdate': { req: void; res: UpdateCheckResult }
+  'app:installUpdate': { req: void; res: void }
+  /** 取走启动期积压的文件关联请求（取走即清空） */
+  'app:takeOpenFiles': { req: void; res: string[] }
+
+  /** 离线下载队列（PC-606） */
+  'downloads:list': { req: void; res: DownloadQueueSnapshot }
+  'downloads:add': { req: { connId: string; paths: string[] }; res: DownloadAddResult }
+  'downloads:pause': { req: { id: string }; res: void }
+  'downloads:resume': { req: { id: string }; res: void }
+  'downloads:cancel': { req: { id: string }; res: void }
+  'downloads:retry': { req: { id: string }; res: void }
+  'downloads:remove': { req: { id: string }; res: void }
+  'downloads:clearFinished': { req: void; res: { removed: number } }
+  'downloads:reveal': { req: { id: string }; res: void }
+  'downloads:open': { req: { id: string }; res: DownloadTaskView }
 
   'logs:tail': { req: { limit?: number }; res: { path: string; lines: string[] } }
   'logs:clear': { req: void; res: void }
@@ -282,7 +327,7 @@ export interface IpcRequests {
   'player:setPaused': { req: { paused: boolean }; res: void }
   'player:setAudioTrack': { req: { index: number }; res: PlayerSession }
   'player:setAudioOnly': { req: { audioOnly: boolean }; res: PlayerSession }
-  'player:readSubtitle': { req: { trackId: string }; res: SubtitleCue[] }
+  'player:readSubtitle': { req: { trackId: string }; res: SubtitleReadResult }
   'player:loadSubtitle': {
     req: { connId: string; path: string }
     res: PlayerSubtitleTrack
@@ -319,6 +364,8 @@ export interface IpcRequests {
       mediaType: MediaType
       size: number
       isDir: boolean
+      /** 文件修改时间指纹：与浏览 / 阅读页共用封面缓存 */
+      modTime?: number
     }
     res: { favorited: boolean }
   }
@@ -407,7 +454,9 @@ export interface IpcEvents {
   'evt:progress-changed': { connId?: string; path?: string }
   'evt:transfer': TransferState
   'evt:navigate': { page: string; payload?: unknown }
-  'evt:command': { command: 'close-tab' | 'window-close' | 'browse-back' }
+  'evt:command': {
+    command: 'close-tab' | 'window-close' | 'browse-back' | 'player-toggle' | 'player-next'
+  }
   'evt:open-files': { files: string[] }
   'evt:log': LogEntry
   'evt:player-session': PlayerSession | null
@@ -431,6 +480,17 @@ export interface IpcEvents {
   'evt:browser-downloads': BrowserDownload[]
   /** 网页内快捷键 / 原生菜单需要渲染层配合的动作 */
   'evt:browser-command': { command: BrowserCommand }
+  /** 离线下载队列变化（进度节流广播） */
+  'evt:downloads': DownloadQueueSnapshot
+  /** 跨显示器拖动 / DPI 变化：渲染层据此调整封面解码尺寸与重排 */
+  'evt:display-changed': {
+    displayId: number
+    scaleFactor: number
+    width: number
+    height: number
+  }
+  /** 自动更新状态（检查 / 下载进度 / 可安装） */
+  'evt:update-status': UpdateCheckResult
 }
 
 export type IpcEventChannel = keyof IpcEvents
@@ -452,6 +512,19 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'app:licenses',
   'app:openLicense',
   'app:checkUpdates',
+  'app:downloadUpdate',
+  'app:installUpdate',
+  'app:takeOpenFiles',
+  'downloads:list',
+  'downloads:add',
+  'downloads:pause',
+  'downloads:resume',
+  'downloads:cancel',
+  'downloads:retry',
+  'downloads:remove',
+  'downloads:clearFinished',
+  'downloads:reveal',
+  'downloads:open',
   'logs:tail',
   'logs:clear',
   'logs:export',
@@ -594,7 +667,10 @@ export const IPC_EVENT_CHANNELS: readonly IpcEventChannel[] = [
   'evt:browser-find',
   'evt:browser-scroll',
   'evt:browser-downloads',
-  'evt:browser-command'
+  'evt:browser-command',
+  'evt:downloads',
+  'evt:display-changed',
+  'evt:update-status'
 ]
 
 /** main 侧处理器签名：请求 → 业务结果（抛错由 withInvoke 统一转 IpcOutcome） */
@@ -624,6 +700,21 @@ export interface MyHubApi {
     licenses(): Promise<IpcOutcome<LicenseFile[]>>
     openLicense(path: string): Promise<IpcOutcome<void>>
     checkUpdates(): Promise<IpcOutcome<UpdateCheckResult>>
+    downloadUpdate(): Promise<IpcOutcome<UpdateCheckResult>>
+    installUpdate(): Promise<IpcOutcome<void>>
+    takeOpenFiles(): Promise<IpcOutcome<string[]>>
+  }
+  downloads: {
+    list(): Promise<IpcOutcome<DownloadQueueSnapshot>>
+    add(connId: string, paths: string[]): Promise<IpcOutcome<DownloadAddResult>>
+    pause(id: string): Promise<IpcOutcome<void>>
+    resume(id: string): Promise<IpcOutcome<void>>
+    cancel(id: string): Promise<IpcOutcome<void>>
+    retry(id: string): Promise<IpcOutcome<void>>
+    remove(id: string): Promise<IpcOutcome<void>>
+    clearFinished(): Promise<IpcOutcome<{ removed: number }>>
+    reveal(id: string): Promise<IpcOutcome<void>>
+    open(id: string): Promise<IpcOutcome<DownloadTaskView>>
   }
   logs: {
     tail(limit?: number): Promise<IpcOutcome<{ path: string; lines: string[] }>>
@@ -755,7 +846,7 @@ export interface MyHubApi {
     setPaused(paused: boolean): Promise<IpcOutcome<void>>
     setAudioTrack(index: number): Promise<IpcOutcome<PlayerSession>>
     setAudioOnly(audioOnly: boolean): Promise<IpcOutcome<PlayerSession>>
-    readSubtitle(trackId: string): Promise<IpcOutcome<SubtitleCue[]>>
+    readSubtitle(trackId: string): Promise<IpcOutcome<SubtitleReadResult>>
     loadSubtitle(connId: string, path: string): Promise<IpcOutcome<PlayerSubtitleTrack>>
     loadSubtitleBytes(name: string, bytes: Uint8Array): Promise<IpcOutcome<PlayerSubtitleTrack>>
     fonts(): Promise<IpcOutcome<{ url: string; fonts: string[] }>>
@@ -777,7 +868,8 @@ export interface MyHubApi {
       path: string,
       mediaType: MediaType,
       size: number,
-      isDir: boolean
+      isDir: boolean,
+      modTime?: number
     ): Promise<IpcOutcome<{ favorited: boolean }>>
     remove(id: string): Promise<IpcOutcome<void>>
   }

@@ -76,6 +76,10 @@ export interface SettingsShape {
   // 安全
   'security.appLockEnabled': boolean
   'security.lockOnMinimize': boolean
+  // 桌面集成
+  'window.closeToTray': boolean
+  'notifications.enabled': boolean
+  'updates.autoCheck': boolean
   // 连接状态缓存（浏览页与设置页同源驱动）
   'connectionTestStates.v1': Record<string, ConnectionTestState>
   // 窗口
@@ -139,6 +143,9 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'downloads.directory': '',
   'security.appLockEnabled': false,
   'security.lockOnMinimize': false,
+  'window.closeToTray': false,
+  'notifications.enabled': true,
+  'updates.autoCheck': true,
   'connectionTestStates.v1': {},
   'window.bounds': null,
   'window.maximized': false,

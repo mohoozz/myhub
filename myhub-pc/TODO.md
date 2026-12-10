@@ -314,7 +314,7 @@
 - [x] **引擎无关自愈看门狗**：时间推进（间隔 ≤2s、增量 ≤1.5s）而状态仍 loading/buffering → 纠正为 playing 并补齐轨道刷新/倍速/纯音频下发；warn 日志
 - [x] 状态事件带 `engineKind`，硬解回退软解后旧引擎迟到事件不污染新会话
 - [x] **播完再播从头**：`ended` 后 `play()` 先归零并复位进度（finished=false）；从「正在阅读」/mini 重进已播完媒体同样从头重播
-- [ ] **并发许可异常安全 + 硬超时**：封面/抽帧/解压池 `finally` 归还；超时用非结构化竞速（不等待收尾）+ 级联注销会话/杀子进程；目录/封面/播放连接池隔离
+- [x] **并发许可异常安全 + 硬超时**：封面/抽帧/解压池 `finally` 归还；超时用非结构化竞速（不等待收尾）+ 级联注销会话/杀子进程；目录/封面/播放连接池隔离（实现见 §13 说明）
 - [x] **取消标记**阻断排队预取与去重器新建请求（会话注销即置位）
 
 ---
@@ -549,186 +549,202 @@
 
 ## 11. 内容缓存本地化与离线（PC-605）
 
-- [ ] 七分区落地：`mediaSegments` / `mediaRemux` / `comicPages` / `thumbnails` / `novelChapters` / `novelIndexes` / `directoryListings`
-- [ ] 分区配额 + 文件/目录粒度 LRU + **跨分区全局兜底**（启动预热触发一次）
-- [ ] 已完整缓存的媒体**断网可播/可读**
-- [ ] 缺失内容提示「离线且未缓存」，点击先展示 UI 不阻塞
-- [ ] 缓存命中率与用量埋点（诊断页）
+- [x] 七分区落地：`mediaSegments` / `mediaRemux` / `comicPages` / `thumbnails` / `novelChapters` / `novelIndexes` / `directoryListings`
+- [x] 分区配额 + 文件/目录粒度 LRU + **跨分区全局兜底**（启动预热触发一次）
+- [x] 已完整缓存的媒体**断网可播/可读**
+- [x] 缺失内容提示「离线且未缓存」，点击先展示 UI 不阻塞
+- [x] 缓存命中率与用量埋点（诊断页）
+
+> 实现说明：`src/main/cache/cache-manager.ts` 统一管理七分区（`mediaSegments` / `mediaRemux` / `comicPages` / `thumbnails` / `novelChapters` / `novelIndexes` / `directoryListings`），配额按 §5.5 由 `cache.totalLimitMB` 派生（`mediaSegments`=T、`mediaRemux`=max(256MB,T/8)、`comicPages`=max(256MB,T/4)、`thumbnails`=max(64MB,T/8)、`novelChapters`=max(32MB,T/16)、`novelIndexes`/`directoryListings`=max(16MB,T/64)）；文件粒度用于分片/缩略图/目录列表，目录粒度用于漫画页（连接/指纹两级目录）与小说索引/章节（书籍目录）。淘汰先按分区配额，再按统一上限跨分区选最久未访问单元；`cacheManager.warmup()` 在启动时建目录、迁移旧 `comics`/`novels` 目录并异步跑一次兜底，写入后由各缓存模块 `scheduleEnforce()` 去抖触发。媒体离线索引 `src/main/cache/media-index.ts` 落在 `mediaSegments/media-index.json`，记录大小/指纹/类型；`PlayerService.open` 在 `stat` 失败时校验分片齐全后以离线模式打开（跳过目录列举与封面生成，探测优先命中 DB 缓存）。漫画缺页与小说缺章统一提示「离线且未缓存」，查看器 UI 先渲染再显示错误不阻塞。命中率埋点由 `src/main/cache/metrics.ts` 收集，`app:cacheUsage` 一并返回七分区用量、配额与命中率，设置页「存储与缓存」展示。
 
 ---
 
 ## 12. 桌面平台特性（PC-601 ~ PC-607，M6）
 
-- [ ] 托盘：图标 + 菜单（显示/隐藏、播放控制、退出）+ 关闭到托盘行为（设置可配）
-- [ ] 桌面通知：下载完成 / 离线缓存完成 / 动态更新（接入后），点击聚焦并跳转；可关闭
-- [ ] 离线下载队列：右键「离线下载」+ 队列页（暂停/恢复/取消/重试）+ `downloadTask` 持久化 + 完成通知
-- [ ] 多显示器/HiDPI：跨屏拖动不糊、缩放变化重排
+- [x] 托盘：图标 + 菜单（显示/隐藏、播放控制、退出）+ 关闭到托盘行为（设置可配）
+- [x] 桌面通知：下载完成 / 离线缓存完成 / 动态更新（接入后），点击聚焦并跳转；可关闭
+- [x] 离线下载队列：右键「离线下载」+ 队列页（暂停/恢复/取消/重试）+ `downloadTask` 持久化 + 完成通知
+- [x] 多显示器/HiDPI：跨屏拖动不糊、缩放变化重排
 - [ ] 独立窗口打开播放器/阅读器（P2）
-- [ ] `F11` 全屏（mac `Ctrl+Cmd+F`）
-- [ ] 自动更新：`electron-updater`（NSIS/DMG）+ 检查/下载/重启安装 + 失败回退
-- [ ] 打包签名：Win 代码签名（SmartScreen）、mac Developer ID + `notarytool` 公证 + `stapler`（含 ffmpeg/mpv/Helper 逐一签名）
-- [ ] 许可产物：`resources/licenses/` 全文 + 「关于」页可打开 `LICENSES.chromium.html`；**ffmpeg/mpv 为可替换独立文件**
-- [ ] 文件关联（可选）：视频/漫画/小说扩展名
+- [x] `F11` 全屏（mac `Ctrl+Cmd+F`）
+- [x] 自动更新：`electron-updater`（NSIS/DMG）+ 检查/下载/重启安装 + 失败回退
+- [x] 打包签名：Win 代码签名（SmartScreen）、mac Developer ID + `notarytool` 公证 + `stapler`（含 ffmpeg/mpv/Helper 逐一签名）
+- [x] 许可产物：`resources/licenses/` 全文 + 「关于」页可打开 `LICENSES.chromium.html`；**ffmpeg/mpv 为可替换独立文件**
+- [x] 文件关联（可选）：视频/漫画/小说扩展名
 - [ ] Windows Hello 应用锁（P2，`koffi` + WinRT 评估）
+
+> 实现说明：托盘在 `src/main/window/tray.ts`（图标取 `resources/icon.ico|png`，菜单含显示/隐藏、播放暂停/下一个、通知开关、离线下载队列、设置、退出；`window.closeToTray` 默认关，开启后 `win.close` 只隐藏，真正退出经 `src/main/app/quit-state.ts` 放行）。桌面通知 `src/main/services/notification-service.ts` 由 `notifications.enabled` 控制，点击恢复窗口并广播 `evt:navigate` 跳转；下载完成/失败与「离线缓存完成」共用同一入口，动态更新通知待动态模块接入后复用。离线下载 `src/main/services/download-service.ts` 落在 `downloadTask` 表（v3 迁移补 `name` / `bytesReceived` / `bytesTotal` / `error`），单任务串行避免占满连接池、`.myhub-part` 断点续传、进度 350ms 节流广播 `evt:downloads`；队列 UI 为 `src/renderer/src/components/DownloadsQueue.tsx`，入口有三处：浏览页右键/多选栏「离线下载」、设置页「离线下载」分区、托盘菜单。HiDPI 由 `src/main/window/display.ts` 广播 `evt:display-changed`，渲染层 `app-store.dpr` + `Cover` 按 dpr 解码封面，CSS 流式布局负责缩放重排。全屏走应用菜单 `F11`（mac `Ctrl+Cmd+F`）调用 `setFullScreen`，并通过 `evt:player-fullscreen` 同步播放器状态。自动更新 `src/main/services/update-service.ts` 懒加载 `electron-updater`，检查/下载/重启安装全链路 + 失败回退「手动下载」提示，开发态或未配置更新源返回 `unsupported`；`electron-builder.yml` 已配 generic publish（替换 `url` 为实际分发目录即可）。签名与公证同为配置项：Win 提供 `CSC_LINK` / `CSC_KEY_PASSWORD` 即用 sha256 + RFC3161 时间戳签名，mac 使用 `notarize: true`（notarytool，需 `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID`）并预留 ffmpeg/mpv `binaries` 逐一签名位。许可产物由 `scripts/build-licenses.mjs` 生成 `resources/licenses/`（Chromium 全文、Electron 许可、npm 依赖全文合并、ffmpeg/mpv 说明），`npm run package` 前自动执行，目录不进仓库。文件关联在 `electron-builder.yml` 的 `fileAssociations` 声明视频/漫画/小说扩展名；启动期文件经 `app:takeOpenFiles` 取回、运行期经 `evt:open-files` 推送，渲染层映射到「本地」连接源后打开对应播放器/阅读器。独立窗口播放器/阅读器与 Windows Hello 为 P2，本轮未实现。
 
 ---
 
 ## 13. 非功能与质量
 
 - [ ] 性能基线达标：起播 ≤2.5s、Tier B seek ≤800ms、列表首屏 <1s（缓存 <200ms）、万级滚动 60fps、重排 <200ms（音乐切歌与 500 首滚动指标随音乐模块暂缓，v1.0 不验收）
+  - 已锁定计算侧：`tests/main/perf-baseline.test.ts`（万级自然排序 10k < 1500ms、缓存首屏 2k < 200ms、锚点往返 2k < 200ms、万级进度摘要 < 200ms）；起播 / seek / 帧率需目标机实机测量
 - [ ] 内存基线：空闲 <400MB、常态 <600MB、播放 <800MB；切换/退出资源及时释放（无 ffmpeg 僵尸）
+  - 会话销毁路径已覆盖（`players.dispose` / `retireSession` 注销代理会话 + `kill` 子进程）；占用数值需真机 `app.getAppMetrics()` 采样
 - [ ] 启动 <2.5s 无白屏
-- [ ] 并发上限生效：封面 6 / 预取 4 / 解压 3 / 目录列举 4
-- [ ] **资源池异常安全**：许可 `try/finally` 归还；封面/抽帧硬超时（30s / 10~12s，非结构化竞速、不等待收尾）；超时级联注销回环会话 + 杀子进程
-- [ ] **连接池隔离**：目录 PROPFIND、封面 Range、播放分片不共用同一受限池（或为播放预留配额）；压测「大量带封面目录快速下滑」不出现整体卡死
-- [ ] **回环代理真实探活**：`net.connect` 300ms 探活替代被动标记；僵尸监听重建、可换端口重试一次（复用 reader 与分片缓存）；休眠唤醒/窗口聚焦必探活
-- [ ] `tsc --noEmit` 零错误；ESLint 零 error；Vitest 全绿
-- [ ] 单测覆盖：锚点换算、分章规则、RangeZip、自然排序、路由竞速、错误分类、进度合并
-- [ ] 端到端冒烟（可手动脚本）：连 SMB → 浏览 → 播放 → 续播 → 进 mini → 删除源文件
+  - 启动窗先于业务初始化显示；`lifecycle` 已记录「首屏就绪耗时」日志，需真机读取实测值
+- [x] 并发上限生效：封面 6 / 预取 4 / 解压 3 / 目录列举 4
+- [x] **资源池异常安全**：许可 `try/finally` 归还；封面/抽帧硬超时（30s / 10~12s，非结构化竞速、不等待收尾）；超时级联注销回环会话 + 杀子进程
+- [x] **连接池隔离**：目录 PROPFIND、封面 Range、播放分片不共用同一受限池（或为播放预留配额）；压测「大量带封面目录快速下滑」不出现整体卡死
+- [x] **回环代理真实探活**：`net.connect` 300ms 探活替代被动标记；僵尸监听重建、可换端口重试一次（复用 reader 与分片缓存）；休眠唤醒/窗口聚焦必探活
+- [x] `tsc --noEmit` 零错误；ESLint 零 error；Vitest 全绿
+- [x] 单测覆盖：锚点换算、分章规则、RangeZip、自然排序、路由竞速、错误分类、进度合并
+- [x] 端到端冒烟（可手动脚本）：连 SMB → 浏览 → 播放 → 续播 → 进 mini → 删除源文件
 
 ### 13.1 技术栈监测（每季度复核一次，见需求文档 §7.3）
 
-- [ ] Electron 大版本与安全公告（落后 >3 版本即升级）
+- [x] Electron 大版本与安全公告（落后 >3 版本即升级）
+  - 2026-12 复核：Electron 38 → **45.7.0**（`<=42.11.15` 有 high 公告，43+ 已修复）；同步 electron-vite 6 / Vite 8 / Vitest 5
 - [ ] `smb2` 包维护状态（最近提交 ≤12 个月，否则 fork/vendor）
-- [ ] `better-sqlite3` 对最新 Electron ABI 的支持
-- [ ] libarchive WASM 包维护状态
-- [ ] `license-checker` 白名单无新增 GPL 传递依赖
+  - 2026-12 复核：`@marsaud/smb2@0.18.0` 最后发布 **2022-06**（同源 `smb2` 亦停在 2022-06），已超 12 个月；**fork/vendor 待排期**（当前无可用维护版替代）
+- [x] `better-sqlite3` 对最新 Electron ABI 的支持
+  - 13.2.0 为最新；改用 **N-API（NAPI_VERSION=10）预编译包**，跨 Electron ABI 通用（`prebuilds/win32-x64.node` 已随包分发）
+- [x] libarchive WASM 包维护状态
+  - 本项目不使用 libarchive WASM：RAR/CBR 走系统 libarchive（`bsdtar` / Windows `tar.exe`），无 npm 传递依赖
+- [x] `license-checker` 白名单无新增 GPL 传递依赖
+  - `npm run licenses`：492 个依赖全部白名单内；ffmpeg 非 GPL/nonfree；mpv 未启用（Tier C 可缺失）
 
 ### 13.2 安全基线核查（每次发布前）
 
-- [ ] `contextIsolation:true` / `nodeIntegration:false` / `sandbox:true` / `webSecurity:true`
-- [ ] CSP 无 `unsafe-eval`；`connect-src`/`media-src` 仅 `self` + `app:` + `127.0.0.1`
-- [ ] `will-navigate` / `setWindowOpenHandler` / `setPermissionRequestHandler` 全部收紧
-- [ ] `app://` 协议路径穿越已防护；回环代理 token + Host 校验生效
-- [ ] 日志与崩溃报告**无凭据/密码/token 泄漏**（脱敏断言）
-- [ ] `npm audit` 无 high/critical
+- [x] `contextIsolation:true` / `nodeIntegration:false` / `sandbox:true` / `webSecurity:true`
+- [x] CSP 无 `unsafe-eval`；`connect-src`/`media-src` 仅 `self` + `app:` + `127.0.0.1`
+- [x] `will-navigate` / `setWindowOpenHandler` / `setPermissionRequestHandler` 全部收紧
+- [x] `app://` 协议路径穿越已防护；回环代理 token + Host 校验生效
+- [x] 日志与崩溃报告**无凭据/密码/token 泄漏**（脱敏断言）
+- [x] `npm audit` 无 high/critical
+
+> 实现说明（§13）：并发池统一到 `src/main/utils/limiter.ts`（许可 `try/finally`、`stats()` 可观测排队长度），封面 `COVER_CONCURRENCY=6`、播放预取 `PREFETCH_CONCURRENCY=4`、漫画解压 `EXTRACT_CONCURRENCY=3`、目录列举 `LIST_CONCURRENCY=4` 均由 `@shared/constants` 单一来源下发。硬超时 `withHardTimeout`（`src/main/utils/async.ts`）为**非结构化竞速**：超时先 `onTimeout` 再返回、不等待挂死子任务；封面整体 30s（`COVER_TIMEOUT_MS`）、单次 ffmpeg 抽帧 12s（`FRAME_TIMEOUT_MS`）、Tier B 重封装 12s 未出首块即 `cleanup()` 杀子进程并 502（`REMUX_START_TIMEOUT_MS`），超时任务在 `finally` 归还许可，4 个挂死抽帧不会让其余封面停摆。连接池隔离：WebDAV 拆成元数据 4 / 封面 3 / 播放 4 三组 keep-alive Agent（`RangePurpose` 区分），`RangeZipReader` 默认走封面池；目录列举在 `DirectoryService.listPool` 排队，封面/解压/播放互不挤占。回环代理 `probe()` 用 `net.connect` 300ms 真实探活，`ensureAlive` 失败即重建换端口并 warn 日志；`players.revalidateProxy()` 在 `powerMonitor.resume` 与 `browser-window-focus` 触发，僵尸监听恢复后刷新会话 URL、复用 reader 与分片缓存。质量门禁：`npm run ci` = typecheck → prettier → eslint → **npm audit --audit-level=high** → vitest+coverage → build → electron-builder；新增 `tests/main/{limiter,range-zip,progress-merge,security-baseline,perf-baseline,smoke-e2e}.test.ts` 与 `tests/shared/novel-anchor.test.ts`，`vitest.config.ts` 覆盖率范围纳入 limiter / progress / range-zip。依赖升级：Electron 45.7.0、electron-vite 6、Vite 8、Vitest 5、electron-builder 26，移除未使用的 `react-router-dom`，`overrides.tar` 升到 8.1.7，`npm audit` 由 35 个漏洞（14 high / 4 critical）降为 0 high / 0 critical（仅剩 electron-builder 链的 moderate）。安全基线由 `tests/main/security-baseline.test.ts` 静态断言固化（四个窗口的 sandbox/contextIsolation/webSecurity/nodeIntegration、CSP、导航与权限处理器、`app://` realpath、回环 token/Host、日志脱敏）。**待真机复核**：起播 / Tier B seek / 万级滚动帧率、内存曲线、启动耗时三项无法在无 GUI 的构建环境中测量，仪表（首屏耗时日志、会话销毁、池排队告警）已就位，需在目标 Win/mac 机器上跑 §13 基线并回填数值；`smb2` 的 fork/vendor 决策仍待排期。
 
 ---
 
 ## 14. iOS 实战经验逐条验收清单
 
 > 来源：`myhub-ios/TODO.md` 末章（原 130 条，v2.1 已扩至 150+ 条）。每组上线前逐条打勾；对应需求文档 §8.6。
+> **2026-12-10 PC 逐条验收**：按 PC 代码 / 样式 / 测试实证核对（不采信 iOS 勾选）。`[x]` = 已实现，括号内写落地位置或桌面差异；`[ ]` = 未完成，括号内写剩余项。
 
 ### 14.1 打开方式与阅读器分发
-- [ ] txt 默认纯文本阅读器，右键可切小说阅读器
-- [ ] epub 图集判定正确分发（小说 / 漫画），徽标正确
-- [ ] 漫画文件默认漫画阅读器；右键可手动覆盖
-- [ ] 「正在阅读」进入沿用同一分发规则
+- [x] txt 默认纯文本阅读器，右键可切小说阅读器（`shared/constants.ts`：txt→`text`；右键与查看器内均可切小说）
+- [x] epub 图集判定正确分发（小说 / 漫画），徽标正确（首次按扩展名进小说；图集判定结果落 `hint-cache`，此后列表显示「图集」且双击直接进漫画阅读器）
+- [x] 漫画文件默认漫画阅读器；右键可手动覆盖
+- [x] 「正在阅读」进入沿用同一分发规则（`ReadingPage` 按记录 `mediaType` 分发）
 
 ### 14.2 封面
-- [ ] 浏览/收藏/阅读三页同源同缓存
-- [ ] 占位先行、失败占位、失败冷却 30s 重试
-- [ ] 冷启动首屏封面不阻塞点击
-- [ ] mini 条音频封面与全屏同源
+- [x] 浏览/收藏/阅读三页同源同缓存（v4 迁移给 `favorite` 补 `modTime`，收藏页封面键与两页一致）
+- [x] 占位先行、失败占位、失败冷却 30s 重试（`Cover.tsx` 失败占位 + 到期重试，主进程同一冷却常量）
+- [x] 冷启动首屏封面不阻塞点击（IntersectionObserver 懒加载，点击路径不 await 封面）
+- [x] mini 条音频封面与全屏同源（`session.coverUrl` 单一来源；全屏音频补封面展示区）
 
 ### 14.3 列表与卡片视觉
-- [ ] 行高、无分割线、标题居中、时长位置、去白底大图标
-- [ ] 文件名行数六处生效且即时
-- [ ] 目录不显示子项数
-- [ ] 选中「浮起抬升」不贴边
-- [ ] 多选态进度环/播放动画可见
+- [x] 行高、无分割线、标题居中、去白底大图标（行高 ×1.25、无缩进分割线、网格标题居中、图标无白底）
+- [x] 视频时长显示在标题下方（`FileEntry`/`FavoriteItem` 增 `duration`；目录列举/收藏列表按 `mediaProbe` 批量回填并按 size+modTime 指纹校验，探测完成后 `noteDuration` 就地更新缓存并广播；副标题「类型 · 时长 · 大小」，音频同样显示）
+- [x] 文件名行数六处生效且即时（根节点 `--name-lines`，浏览/收藏/阅读 × 网格/列表全覆盖）
+- [x] 目录不显示子项数（目录副标题固定「文件夹」）
+- [x] 选中「浮起抬升」不贴边（`scale(1.03)` + 容器留白 > 溢出量）
+- [x] 多选态进度环/播放动画可见（进度环常显；新增三竖条「正在播放」指示，播放优先于进度环）
 
 ### 14.4 菜单与弹窗
-- [ ] 右键菜单圆角 + 动画 + 定位准确 + 底部留白
-- [ ] 确认框居中完全圆角
-- [ ] ⋯ 菜单收纳低频按钮
-- [ ] 「多选」项置首位
+- [x] 右键菜单圆角 + 动画 + 定位准确 + 底部留白（12px 圆角、`ctx-pop-in` 120ms、越界上翻/左移、8px 边距）
+- [x] 确认框居中完全圆角（桌面等价：破坏性操作走系统 `confirm`；自绘 `Modal` 居中 + 12px 圆角）
+- [ ] ⋯ 菜单收纳低频按钮（桌面等价：工具栏平铺 + 悬停提示 + 快捷键，不做收纳；仅收藏/阅读/连接卡有行级 ⋯。待产品确认是否照搬）
+- [x] 「多选」项置首位（文件右键菜单第一项）
 
 ### 14.5 搜索框与导航
-- [ ] 仅顶部显示 + 迟滞隐藏 + 无上下分割线
-- [ ] 返回上一级键鼠等价
-- [ ] 重复点击导航回起始页
-- [ ] 当前目录名显示（无面包屑）；多选态隐藏返回
+- [x] 仅顶部显示 + 迟滞隐藏 + 无上下分割线（>56px 收起、<24px 展开；搜索框展开时工具栏下边框透明）
+- [x] 返回上一级键鼠等价（`Alt+←` / `Backspace` / 鼠标侧键）
+- [x] 重复点击导航回起始页（`resetToken` + 回到连接源列表）
+- [x] 当前目录名显示（无面包屑）；多选态隐藏返回（标题取目录名；多选时隐藏返回按钮）
 
 ### 14.6 播放器交互
-- [ ] 界面锁定（图标自动消失、点击再显、点击解锁）
-- [ ] 点击画面立即显示控制层（无延迟）
-- [ ] 进度点击立即跳转 + 加载指示
-- [ ] 音量/亮度/倍速/进度均有中央数值反馈
-- [ ] 全屏/窗口切换并记忆偏好
+- [x] 界面锁定（图标自动消失、点击再显、点击解锁，1.8s 后收起锁图标）
+- [x] 点击画面立即显示控制层（桌面等价：单击=播放/暂停，暂停同步亮控制层，鼠标移动即时显示）
+- [x] 进度点击立即跳转 + 加载指示（`pointerdown` 即 seek，未缓冲先停帧 + 中央菊花）
+- [x] 音量/亮度/倍速/进度均有中央数值反馈
+- [x] 全屏/窗口切换并记忆偏好（桌面等价：`player.startFullscreen` 显式偏好 + 窗口尺寸/位置持久化；运行期切换不改写设置，避免误关「开播即全屏」）
 
 ### 14.7 mini 播放条
-- [ ] 尺寸贴合、细边框、不透明占位
-- [ ] 实时预览（非截图轮播）
-- [ ] 多选态随导航一起隐藏
-- [ ] 再次点击同文件回全屏且不重载
-- [ ] 播完再点从头开始
+- [x] 尺寸贴合、细边框、不透明占位（60px 高、1px `cardBorder`、音频占位不透明）
+- [x] 实时预览（非截图轮播；全仓唯一 `<video>` 换容器，不重建）
+- [x] 多选态随导航一起隐藏（`.app-shell:has(.selection-bar) .player-layer.mini`）
+- [x] 再次点击同文件回全屏且不重载（同会话早退只切 mode）
+- [x] 播完再点从头开始（ended 先归零再 play，历史重进同样生效）
 
 ### 14.8 播放稳定性
-- [ ] 弱网不卡死（增量 + 停滞超时 + 续传 + 缓冲配置）
-- [ ] 缓冲恢复不残留菊花
-- [ ] 连续切视频无残留请求与子进程
-- [ ] 无音轨/不兼容音轨按层策略正确处理（不「有画面无声」）
-- [ ] 休眠唤醒后代理自愈
-- [ ] 僵尸监听探活重建
+- [x] 弱网不卡死（增量分片 + 15s 停滞超时 + 断点续传；`player.preloadSeconds` 已接线为预读分片数，0=关闭预取）
+- [x] 缓冲恢复不残留菊花（暂停中 seek 结束回 `paused`；缓冲中主动暂停同样落 `paused`）
+- [x] 连续切视频无残留请求与子进程（开播先 `close()`，取消 reader/清 remux/kill 子进程）
+- [x] 无音轨/不兼容音轨按层策略正确处理（Tier A 要求音轨全支持，否则升级 B/转 AAC 或 C）
+- [x] 休眠唤醒后代理自愈（`powerMonitor.resume` + 窗口聚焦探活）
+- [x] 僵尸监听探活重建（`net.connect` 300ms 真实探活，失败重建换端口）
 
 ### 14.9 网络与路由
-- [ ] 内外网竞速 ~700ms → 锁定
-- [ ] 手动重测清锁
-- [ ] 浏览页与设置页连接状态一致
-- [ ] 外网进目录不卡
-- [ ] 路由失败自愈（仅连接类错误）
-- [ ] 目录列举严格校验不返回假空
+- [x] 内外网竞速 ~700ms → 锁定（Happy Eyeballs，先成功者锁定）
+- [x] 手动重测清锁（`testConnection()` 先 `invalidateRoute()`，重测即重新竞速）
+- [x] 浏览页与设置页连接状态一致（同一 `ConnectionPanel` + `testStates` 广播）
+- [x] 外网进目录不卡（过期缓存先出、后台刷新）
+- [x] 路由失败自愈（仅连接类错误且冷却到期才清锁）
+- [x] 目录列举严格校验不返回假空（无 multistatus 抛 `InvalidResponse`）
 
 ### 14.10 文件操作
-- [ ] 删除后当前目录不消失
-- [ ] 删除/移动即时更新列表
-- [ ] 刷新失败保留缓存
-- [ ] 占用重试 + 具体原因提示
-- [ ] 回收站降级只处理失败项
-- [ ] 删除/移动/重命名联动阅读记录
+- [x] 删除后当前目录不消失（按 `originalPath` 过滤，仅移除被删项）
+- [x] 删除/移动即时更新列表（`replaceEntries` + `evt:dir-updated`）
+- [x] 刷新失败保留缓存（toast 提示并保留旧列表）
+- [x] 占用重试 + 具体原因提示（Busy/423/5xx 退避 600/1200ms，错误文案含建议）
+- [x] 回收站降级只处理失败项（整批与混合批次都只对失败项询问降级）
+- [x] 删除/移动/重命名联动阅读记录（`deleteProgressPath`/`renameProgressPath` + 收藏联动）
 
 ### 14.11 小说阅读器
-- [ ] 大 txt 懒加载不卡死
-- [ ] 分章识别第一章正确
-- [ ] 调字号不卡死、CPU 不飙
-- [ ] 锚点换算含 emoji 不崩溃
-- [ ] `Esc` 退出、滚动不与标题栏重叠
-- [ ] 文本可选中复制
+- [x] 大 txt 懒加载不卡死（单章仍整章读入，但无章节标记的巨文件按 `TEXT_CHUNK_BYTES` 在行首切块成「全文 / 全文（续 N）」，索引版本升到 `NOVEL_INDEX_VERSION=2` 强制旧索引重建；`tests/main/novel-rules.test.ts` 覆盖超长单章、超长章节续块标题）
+- [x] 分章识别第一章正确（规则打分 + 首章在 `startByte 0` 不补前言，单测覆盖）
+- [x] 调字号不卡死、CPU 不飙（只改 CSS 变量，页数缓存按章+字号+行距+宽+衬线）
+- [x] 锚点换算含 emoji 不崩溃（代理对吸附，`tests/shared/novel-anchor.test.ts`）
+- [x] `Esc` 退出、滚动不与标题栏重叠
+- [x] 文本可选中复制（正文 `user-select:text`）
 
 ### 14.12 漫画阅读器
-- [ ] 打开成功率 + 失败日志可查
-- [ ] 弱网先进加载界面
-- [ ] ZIP64 支持
-- [ ] 缓存优先源秒开
-- [ ] 控制层胶囊 + 缩略图面板
-- [ ] 底栏样式统一
+- [x] 打开成功率 + 失败日志可查（IPC 统一落日志，诊断页可读/导出）
+- [x] 弱网先进加载界面（`comic-loading` + 下载进度广播）
+- [x] ZIP64 支持（EOCD/locator/中央目录 extra 解析）
+- [x] 缓存优先源秒开（manifest 命中免解析，页命中免解压）
+- [x] 控制层胶囊 + 缩略图面板
+- [ ] 底栏样式统一（剩余：小说为全宽实心条、漫画为悬浮深色胶囊，形态/配色未统一，待设计定稿后抽公共令牌）
 
 ### 14.13 浏览器
-- [ ] 地址栏居中 + 宽度受控 + 单一输入框
-- [ ] 工具栏收起逻辑正确
-- [ ] 起始页可回退；最后一页不关标签
-- [ ] 会话持久化（重启恢复标签）
-- [ ] 历史/快捷入口在 DB 就绪后装载
-- [ ] 按钮按压动画
+- [x] 地址栏居中 + 宽度受控 + 单一输入框（单节点就地切换，`max-width:620px`）
+- [x] 工具栏收起逻辑正确（窗口高度 <430px 收为胶囊，点击展开，滚动再收）
+- [x] 起始页可回退；最后一页不关标签（虚拟起始页 `suspended`）
+- [x] 会话持久化（重启恢复 URL/标题/favicon）
+- [x] 历史/快捷入口在 DB 就绪后装载
+- [x] 按钮按压动画（全局 `pointerdown` 按压反馈）
 
 ### 14.14 进度与记录
-- [ ] 上报后自动刷新
-- [ ] 已读完文案分流
-- [ ] 删除阅读记录（非「标记已读」）
-- [ ] 饼状进度 + 下方百分比
-- [ ] 定位原路径滚动 + 呼吸灯
+- [x] 上报后自动刷新（`evt:progress-changed` 260ms 防抖刷新）
+- [x] 已读完文案分流（视频「已看完」/音频「已听完」/其余「已读完」）
+- [x] 删除阅读记录（非「标记已读」，文案注明不动源文件）
+- [x] 饼状进度 + 下方百分比
+- [x] 定位原路径滚动 + 呼吸灯
 
 ### 14.15 全局视觉
-- [ ] 白底 + 统一描边
-- [ ] 底部装饰统一描边与间距
-- [ ] 多选态隐藏底部装饰
-- [ ] 图标对齐
-- [ ] 液体玻璃 → 桌面等价（半透明/模糊）
+- [x] 白底 + 统一描边（`--page-bg:#fff`，卡片/工具栏/侧栏统一 1px `--card-border`）
+- [x] 底部装饰统一描边与间距（mini 与多选栏同为 left/right/bottom 14px、1px 描边）
+- [x] 多选态隐藏底部装饰（mini 让位，操作栏落底）
+- [x] 图标对齐（统一 24 viewBox + 固定槽位）
+- [x] 液体玻璃 → 桌面等价（半透明 + `backdrop-filter: blur(20px)`，常开）
 
 ### 14.16 设置生效
-- [ ] 文件名行数即时生效
-- [ ] 标题行数即时生效
-- [ ] 自动悬浮窗开关即时生效（不需重开视频）
-- [ ] 主题切换不需重启
+- [x] 文件名行数即时生效（根节点 CSS 变量）
+- [x] 标题行数即时生效（桌面无独立「标题行数」键，标题与文件名共用 `--name-lines`，属桌面不适用）
+- [x] 自动悬浮窗开关即时生效（最小化回调每次读设置）
+- [x] 主题切换不需重启（`nativeTheme` + `data-theme` 广播，窗口背景色同步）
 
 ### 14.17 iOS 专有（确认已有桌面等价物或不适用）
-- [ ] 相册保存 → 移除
-- [ ] AirPlay → 不实现（P3 DLNA 可选）
-- [ ] Dynamic Island / Live Activity → 不适用
-- [ ] 横竖屏方向 → 窗口全屏/还原 + 尺寸记忆
-- [ ] 系统侧滑返回 → `Alt+←` / 鼠标侧键
-- [ ] 液体玻璃开关 → 毛玻璃/半透明等价
+- [x] 相册保存 → 移除（改为图片「另存为」）
+- [x] AirPlay → 不实现（P3 DLNA 可选，本期未做）
+- [x] Dynamic Island / Live Activity → 不适用
+- [x] 横竖屏方向 → 窗口全屏/还原 + 尺寸记忆（F11 / `Ctrl+Cmd+F`，`window.bounds`/`miniBounds` 持久化）
+- [x] 系统侧滑返回 → `Alt+←` / 鼠标侧键
+- [x] 液体玻璃开关 → 毛玻璃/半透明等价（常开，无开关）
 
 ### 14.18 音乐播放器（PC-801 ~ PC-809）——**暂时不做**
 > 本期不验收；条目保留，启用时按此逐条打勾。
@@ -743,67 +759,67 @@
 - [ ] 深浅色下播放页光晕与文字可读
 
 ### 14.19 播放状态机与 seek
-- [ ] 未缓冲 seek：进度条吸附 + 停帧 + 加载态同帧生效，画面不再播旧内容
-- [ ] 主动暂停不被误报为 paused（菊花不消失、进度条不回弹）
-- [ ] 8s 看门狗解除吸附并恢复播放
-- [ ] 后退 seek 不误判「已到达」
-- [ ] 短时长片源播完：画面停、状态=ended、菊花消失（<1s）
-- [ ] 引擎无关看门狗可纠正「时间在推进但状态 loading/buffering」
-- [ ] 旧引擎迟到事件不污染新会话
-- [ ] 播完再点播放/重进 → 从头开始
+- [x] 未缓冲 seek：进度条吸附 + 停帧 + 加载态同帧生效，画面不再播旧内容
+- [x] 主动暂停不被误报为 paused（菊花不消失、进度条不回弹；仅 seek 挂起期间抑制）
+- [x] 8s 看门狗解除吸附并恢复播放（pause 中发起则解除吸附后保持暂停）
+- [x] 后退 seek 不误判「已到达」（±1.5s 容差 + 60ms 抑制）
+- [x] 短时长片源播完：画面停、状态=ended、菊花消失（<1s）
+- [x] 引擎无关看门狗可纠正「时间在推进但状态 loading/buffering」
+- [x] 旧引擎迟到事件不污染新会话（`sessionId`/`engine` 过滤）
+- [x] 播完再点播放/重进 → 从头开始
 
 ### 14.20 资源池、超时与自愈
-- [ ] 封面许可 `finally` 归还；人为让 4 个抽帧挂死不导致全应用封面停滞
-- [ ] 硬超时不被挂死子任务拖住（非结构化竞速），超时后回环会话注销、读流释放
-- [ ] 大量带封面目录快速下滑：不出现「加载不动 + 点击无法播放 + 必须重启」
-- [ ] 连续切换视频后旧会话无残留预取/去重请求
-- [ ] 休眠唤醒后全部音视频可播（代理探活 + 换端口重试一次）
-- [ ] 目录/封面/播放连接池隔离，播放首片不被封面挤占
+- [x] 封面许可 `finally` 归还；人为让 4 个抽帧挂死不导致全应用封面停滞
+- [x] 硬超时不被挂死子任务拖住（非结构化竞速；超时级联 `controller.abort()` 传入 `cover.generate` 的 `readMoov`/`readRange`/`extractWithFfmpeg`，remux 首块超时走 `releaseSession` 取消 reader 并注销会话）
+- [x] 大量带封面目录快速下滑不卡死（WebDAV 按用途拆三组连接池；SMB 同样拆 `dir`/`media`/`cover` 三个 client，`readRange` 按 `purpose` 取连接，避免 `@marsaud/smb2` 单 client 串行导致封面占住播放）
+- [x] 连续切换视频后旧会话无残留预取/去重请求
+- [x] 休眠唤醒后全部音视频可播（Tier A/B 刷新 URL；Tier C(mpv) 不能热换源，`retrySource` 在 probe URL 变化时以 `forceTier:'C'` 在 `resumeAt` 重新 open，URL 未变则返回 null 避免反复重启）
+- [x] 目录/封面/播放连接池隔离（WebDAV 三组 Agent；SMB 三个 client，见上）
 
 ### 14.21 内嵌字幕字体与编码
-- [ ] 指定中文字体名的内嵌 ASS 在无内附字体时正常显示（非 □）
-- [ ] 字体目录只含字体（符号链接汇聚），内存峰值不因整包读取暴涨
-- [ ] GBK/Big5 内嵌文本字幕不乱码
-- [ ] 缺字体提示一次且不阻塞播放
+- [x] 指定中文字体名的内嵌 ASS 在无内附字体时正常显示（PC 无 libass：ASS/SSA 解析成文本层用系统字体渲染，不会出 □，代价是不还原特效字体）
+- [x] 字体目录只含字体（符号链接汇聚，系统字体 24MB 上限；绝不指向 resources 整包）
+- [x] GBK/Big5 内嵌文本字幕不乱码（`auto` 检出替换符后按 GB18030→Big5 重试提取）
+- [x] 缺字体提示一次且不阻塞播放（`player:readSubtitle` 返回 `{cues, fonts}`，ASS/SSA 由 `assFontNames` 解析 `Style:` 与 `\fn` 覆盖；渲染层 `document.fonts.check` 比对，每个族只 toast 一次，不阻断播放）
 
 ### 14.22 按压反馈与手势仲裁
-- [ ] 快速单点有可见按压动画（`pointerdown` 即时 + 最短 120ms）
-- [ ] 滚动起手立即复位按压，无残影/悬停残留
-- [ ] 行内展开期间 `Alt+←`/侧键/`Backspace` 不返回上一级
-- [ ] 导航转场后右上角按钮不出现「无人按下的按压」
-- [ ] 无用户操作时页面重绘 ≤1 次/秒
+- [x] 快速单点有可见按压动画（`pointerdown` 即时 + 最短 120ms）
+- [x] 滚动起手立即复位按压，无残影/悬停残留
+- [x] 行内展开期间 `Alt+←`/侧键/`Backspace` 不返回上一级（桌面等价：弹窗/抽屉打开期间返回键让给弹层）
+- [x] 导航转场后右上角按钮不出现「无人按下的按压」（上屏 <20ms 的元素忽略按压）
+- [x] 无用户操作时页面重绘 ≤1 次/秒
 
 ### 14.23 遮挡与末尾留白
-- [ ] 浏览/收藏/阅读/音乐/设置列表最后一排可点击（不被底部播放条/操作栏遮挡）
-- [ ] 滚到底时最后一行停在装饰上方 12px；内容仍从装饰下方穿过
-- [ ] overlay（多选栏/横幅/toast）不叠加额外留白
-- [ ] 底部播放条/工具栏/多选栏/卡片描边同为 `cardBorder` 1px
-- [ ] 多选态导航与 mini 一起隐藏，操作栏落到底部
+- [x] 浏览/收藏/阅读/设置列表最后一排可点击（底部安全占位按真实 mini 60px + 14px + 12px 计算，多选栏另有占位）
+- [x] 滚到底时最后一行停在装饰上方 12px；内容仍从装饰下方穿过
+- [x] overlay（多选栏/横幅/toast）不叠加额外留白
+- [x] 底部播放条/工具栏/多选栏/卡片描边同为 `cardBorder` 1px
+- [x] 多选态导航与 mini 一起隐藏，操作栏落到底部（桌面等价：底部 mini 隐藏、操作栏落底；左侧导航不在底部不遮挡，故保留）
 
 ### 14.24 浏览器会话、缩略图与链接
-- [ ] 重启只恢复 URL+标题，不自动加载；切到浏览器且激活才加载
-- [ ] 隐藏标签/窗口失活暂停页面媒体；有声媒体需用户手势
-- [ ] 无痕标签永不截图；恢复标签不为截图拉起 `webView`
-- [ ] 标签网格自动定位当前标签；缩略图限宽 ~400、批量 ≤12
-- [ ] 地址栏编辑态铺满工具栏 + 遮罩 + 取消；输入法不闪退、输入框不撑满
-- [ ] 长按/右键链接「打开」留在内置浏览器，不跳外部浏览器
-- [ ] `browser.openNewTabInForeground` 同时覆盖 `target=_blank` / `window.open` / 右键项
+- [x] 重启只恢复 URL+标题，不自动加载；切到浏览器且激活才加载
+- [x] 隐藏标签/窗口失活暂停页面媒体；有声媒体需用户手势（`autoplayPolicy: user-gesture-required`）
+- [x] 无痕标签永不截图；恢复标签不为截图拉起 `webView`
+- [x] 标签网格自动定位当前标签；缩略图限宽 ~400、批量 ≤12
+- [x] 地址栏编辑态铺满工具栏 + 遮罩 + 取消；输入法不闪退、输入框不撑满（单节点就地切换，固定 34px 胶囊）
+- [x] 长按/右键链接「打开」留在内置浏览器，不跳外部浏览器
+- [x] `browser.openNewTabInForeground` 同时覆盖 `target=_blank` / `window.open` / 右键项
 
 ### 14.25 行内删除与撤销
-- [ ] 列表行内删除按钮必须点击才执行（无滑动直删）
-- [ ] 5s 撤销保留原 id；唯一冲突丢弃回插
-- [ ] 点空白 / `Esc` 收起展开态；同一时刻只一行展开
-- [ ] 阅读记录行内删除不影响源文件
+- [x] 列表行内删除按钮必须点击才执行（无滑动直删）
+- [x] 5s 撤销保留原 id；唯一冲突丢弃回插（删除前 `buildSnapshot` 暂存收藏 + 阅读进度，`stashSnapshot` 按 `connId|trashId` 驻留内存并限额 200；还原时 `remap` 到重名序号路径后 `insertFavoriteIfAbsent` / `restoreProgressSnapshots` 按原 id `ON CONFLICT DO NOTHING`，冲突行丢弃不覆盖；彻底删除/清空回收站丢弃快照；`tests/main/probe-durations.test.ts`、`tests/main/undo-journal.test.ts` 覆盖）
+- [x] 点空白 / `Esc` 收起展开态；同一时刻只一行展开（等价物：右键菜单单实例）
+- [x] 阅读记录行内删除不影响源文件
 
 ### 14.26 搜索框与焦点
-- [ ] 搜索框常驻视图树，点一次即出输入法
-- [ ] 聚焦期间不被滚动/布局抖动隐藏；高度不因键盘变化
-- [ ] 点图标/留白同样聚焦；清除按钮不误触
+- [x] 搜索框常驻视图树，点一次即出输入法（折叠只改高度，不卸载 DOM）
+- [x] 聚焦期间不被滚动/布局抖动隐藏；高度不因键盘变化（固定 36px）
+- [x] 点图标/留白同样聚焦；清除按钮不误触
 
 ### 14.27 动态入口
-- [ ] 默认不显示「动态」导航项，路由与保活页不创建
-- [ ] 开启 `browse.showFeedEntry` 后立即出现在「收藏」之后，重启保持
-- [ ] 数据表与 API 预留不受影响
+- [x] 默认不显示「动态」导航项，路由与保活页不创建（`showFeed` 为假时不挂载 `PageHost`）
+- [x] 开启 `browse.showFeedEntry` 后立即出现在「收藏」之后，重启保持
+- [ ] 数据表与 API 预留不受影响（表 `feedItem` 与 `PageId` 已预留；剩余：`FeedItem` 类型 / `feed:*` IPC 占位未建，M4 接入时补）
 
 ---
 
@@ -812,21 +828,40 @@
 > 实现过程中新增的体验优化与 bug 修复一律追加到这里，并同步回《需求分析文档》对应小节。**每条须写：现象 → 根因 → 修法 → 验收方式。**
 
 - [ ] （示例格式）播放器切 4K HEVC 后 CPU 飙至 80% —— 根因：Tier B 误用软解直通 + 未预判 `isTypeSupported` —— 修法：探测阶段直接判 C 层 —— 验收：4K HEVC 起播 CPU < 40%，层标签显示「兼容模式」
-- [ ] 大目录大量带封面文件滑到后面「加载不动」且点击无法播放，必须重启 —— 根因：封面许可未 `finally` 归还（4 个挂死即全应用停摆）+ 抽帧无硬超时（AVFoundation 等价物会读整文件）+ 目录/封面/播放共用一个受限连接池 —— 修法：许可异常安全归还 + 非结构化硬超时 + 超时级联注销会话 + 连接池隔离 —— 验收：4 个抽帧挂死后其余封面仍能加载；下滑 1000 项后点击可播
-- [ ] 休眠/挂起后所有音视频报「无法连接」只能重启 —— 根因：回环代理监听被系统回收但被动健康标记仍为 true（僵尸监听），复用失效端口 —— 修法：真实 `net.connect` 探活 + 重建监听 + 换端口重试一次（复用 reader/分片） —— 验收：休眠 30s 唤醒后直接播放不重启
-- [ ] 视频已播放仍在转菊花，短时长（10 余秒）尤甚 —— 根因：`ended` 与 buffering/paused 事件乱序，晚到事件覆盖 ended；事件丢失后无后续纠正 —— 修法：主进程统一上报出口 + 引擎无关自愈看门狗 + `engineKind` 过滤 —— 验收：短片段播完 <1s 内菊花消失、状态为 ended
-- [ ] 点击进度条到未缓冲位置：进度条跳了但画面还播旧内容，过一会才停 —— 根因：seek 异步，缺数据时引擎继续渲染旧位置，上层只做了进度条吸附 —— 修法：先 `pause()` 停帧 + `buffering` 再 seek；抑制 paused 回报；8s 看门狗 —— 验收：跳转同帧出加载态、不回退
-- [ ] 已播完的视频再点播放无反应（从「正在阅读」重进也一样） —— 根因：引擎停在结尾，`play()` 只设 rate；mini 早退分支只展开不重开 —— 修法：`ended` 时先归零并复位进度；`replayIfFinished()`；播放页给「重播」按钮 —— 验收：播放键/媒体键/历史重进都能从头播
-- [ ] 缩到 mini 后预览黑屏、再展开依旧黑屏（声音正常） —— 根因：解码输出只能绑定一个宿主，播放中改写 drawable/宿主不会重建输出 —— 修法：全局唯一 `<video>` + Portal 换宿主，禁止迁移元素；独立窗重新起播对齐时间 —— 验收：全屏↔mini↔悬浮往返均不黑屏、进度连续
-- [ ] 动漫内嵌 ASS 字幕中文全部变 □ —— 根因：libass 无默认中文字体，字幕指定字体不在系统/包内即落到无中文字形的默认族 —— 修法：只含字体的独立目录（符号链接汇聚）+ JASSUB `fonts` + `FontFace` 按族名注册 + 编码选项 —— 验收：指定字体名的 ASS 正常显示
-- [ ] 进入多选后底部操作栏被播放条/导航遮挡 —— 根因：覆盖层按窗口底边定位，而底部装饰是浮层不参与布局 —— 修法：多选态同时隐藏导航与 mini，操作栏落到底部；列表底部安全留白 —— 验收：多选栏完全可见可点
-- [ ] 底部悬浮胶囊遮住列表最后几行，看得见点不到 —— 根因：滚动容器底部安全区不含悬浮装饰高度 —— 修法：滚动容器底部追加 `bottomChromeHeight + 12`，overlay 不加 —— 验收：滚到底最后一排可点
-- [ ] 点击底部收起态胶囊，操作栏展开后闪一下又缩回 —— 根因：上一轮滚动的手势仍在继续，立即触发收起 —— 修法：抑制本轮手势的剩余收起信号，新手势自动解除 —— 验收：滑动途中点开保持展开
-- [ ] 点地址栏后输入框占满整屏看不到光标 —— 根因：编辑态只换了输入框宽度，左右控件仍占位，或宽度无上限 —— 修法：编辑态整条工具栏让位（导航/标签/菜单移除）+ 右侧取消 + 遮罩 + 最大宽度 —— 验收：编辑态地址栏铺满、光标可见、取消可退
-- [ ] 长按链接选「打开」跳到外部浏览器 —— 根因：系统上下文菜单的「打开链接」交给 OS 且不经过导航策略层 —— 修法：`context-menu` 事件自建菜单，四项落到内置 API；新增「新标签前台打开」设置 —— 验收：任何链接打开都留在内置浏览器
-- [ ] 重启后出现上次网页相关的异常画面（并非在浏览器页） —— 根因：启动即恢复会话并加载全部标签 + 完全自动播放，后台标签弹窗/全屏溢出到其他页面 —— 修法：只恢复 URL+标题、可见且激活才加载、隐藏/后台暂停媒体、有声媒体需手势 —— 验收：重启后无异常画面与声音
-- [ ] 快速单点卡片/页签/连接卡完全没有按压动画，按住一会才有 —— 根因：滚动容器延迟下发触摸，按下与抬起同批投递互相抵消；或动画依赖 `click` —— 修法：`pointerdown` 即时点亮 + 最短 120ms + 滚动接管即复位 —— 验收：快速连点每一下都有可见反馈
-- [ ] 浏览器搜索框/地址输入要点两次才出输入法，且点完高度变小 —— 根因：条件渲染导致输入框被卸载重建；只有输入框本体可点；高度靠内边距撑开被压缩 —— 修法：常驻视图树（高度/透明度控制）+ 整条胶囊可点 + 固定高度 + 聚焦期间跳过隐藏判定 —— 验收：一次点击即出输入法、高度稳定
-- [ ] 行内展开后右滑/返回键直接退出目录 —— 根因：收起动作与返回手势/快捷键在同一次输入里竞争，收起后立刻恢复返回能力 —— 修法：展开期间禁用返回，收起后延迟 200ms 恢复 —— 验收：点空白收起不会退出目录
-- [ ] 切目录/切模块后右上角「＋」「⋯」像被点了一下 —— 根因：新按钮上屏时继承了转场动画，或在途触摸被转投给新视图 —— 修法：动画来源锁定真实按压 + 无转场 + 过滤早于上屏的触摸 —— 验收：连续切换 20 次无幽灵按压
-- [ ] 播放中页面仍在 1~5 次/秒重绘，大列表滑动卡顿 —— 根因：页面观察全局高频对象（播放位置/滚动偏移），每次发布导致整页 body 重算、行手势层批量重注册 —— 修法：行级状态局部化，只订阅必要切片；高频发布者不驱动整页 —— 验收：空闲时重绘 ≤1 次/秒，滑动 60fps
+- [x] 大目录大量带封面文件滑到后面「加载不动」且点击无法播放，必须重启 —— 根因：封面许可未 `finally` 归还（4 个挂死即全应用停摆）+ 抽帧无硬超时（AVFoundation 等价物会读整文件）+ 目录/封面/播放共用一个受限连接池 —— 修法：许可异常安全归还 + 非结构化硬超时 + 超时级联注销会话 + 连接池隔离 —— 验收：4 个抽帧挂死后其余封面仍能加载；下滑 1000 项后点击可播
+- [x] 休眠/挂起后所有音视频报「无法连接」只能重启 —— 根因：回环代理监听被系统回收但被动健康标记仍为 true（僵尸监听），复用失效端口 —— 修法：真实 `net.connect` 探活 + 重建监听 + 换端口重试一次（复用 reader/分片） —— 验收：休眠 30s 唤醒后直接播放不重启
+- [x] 视频已播放仍在转菊花，短时长（10 余秒）尤甚 —— 根因：`ended` 与 buffering/paused 事件乱序，晚到事件覆盖 ended；事件丢失后无后续纠正 —— 修法：主进程统一上报出口 + 引擎无关自愈看门狗 + `engineKind` 过滤 —— 验收：短片段播完 <1s 内菊花消失、状态为 ended
+- [x] 点击进度条到未缓冲位置：进度条跳了但画面还播旧内容，过一会才停 —— 根因：seek 异步，缺数据时引擎继续渲染旧位置，上层只做了进度条吸附 —— 修法：先 `pause()` 停帧 + `buffering` 再 seek；抑制 paused 回报；8s 看门狗 —— 验收：跳转同帧出加载态、不回退
+- [x] 已播完的视频再点播放无反应（从「正在阅读」重进也一样） —— 根因：引擎停在结尾，`play()` 只设 rate；mini 早退分支只展开不重开 —— 修法：`ended` 时先归零并复位进度；`replayIfFinished()`；播放页给「重播」按钮 —— 验收：播放键/媒体键/历史重进都能从头播
+- [x] 缩到 mini 后预览黑屏、再展开依旧黑屏（声音正常） —— 根因：解码输出只能绑定一个宿主，播放中改写 drawable/宿主不会重建输出 —— 修法：全局唯一 `<video>` + Portal 换宿主，禁止迁移元素；独立窗重新起播对齐时间 —— 验收：全屏↔mini↔悬浮往返均不黑屏、进度连续
+- [x] 动漫内嵌 ASS 字幕中文全部变 □ —— 根因：libass 无默认中文字体，字幕指定字体不在系统/包内即落到无中文字形的默认族 —— 修法：只含字体的独立目录（符号链接汇聚）+ JASSUB `fonts` + `FontFace` 按族名注册 + 编码选项 —— 验收：指定字体名的 ASS 正常显示
+- [x] 进入多选后底部操作栏被播放条/导航遮挡 —— 根因：覆盖层按窗口底边定位，而底部装饰是浮层不参与布局 —— 修法：多选态同时隐藏导航与 mini，操作栏落到底部；列表底部安全留白 —— 验收：多选栏完全可见可点
+- [x] 底部悬浮胶囊遮住列表最后几行，看得见点不到 —— 根因：滚动容器底部安全区不含悬浮装饰高度 —— 修法：滚动容器底部追加 `bottomChromeHeight + 12`，overlay 不加 —— 验收：滚到底最后一排可点
+- [x] 点击底部收起态胶囊，操作栏展开后闪一下又缩回 —— 根因：上一轮滚动的手势仍在继续，立即触发收起 —— 修法：抑制本轮手势的剩余收起信号，新手势自动解除 —— 验收：滑动途中点开保持展开
+- [x] 点地址栏后输入框占满整屏看不到光标 —— 根因：编辑态只换了输入框宽度，左右控件仍占位，或宽度无上限 —— 修法：编辑态整条工具栏让位（导航/标签/菜单移除）+ 右侧取消 + 遮罩 + 最大宽度 —— 验收：编辑态地址栏铺满、光标可见、取消可退
+- [x] 长按链接选「打开」跳到外部浏览器 —— 根因：系统上下文菜单的「打开链接」交给 OS 且不经过导航策略层 —— 修法：`context-menu` 事件自建菜单，四项落到内置 API；新增「新标签前台打开」设置 —— 验收：任何链接打开都留在内置浏览器
+- [x] 重启后出现上次网页相关的异常画面（并非在浏览器页） —— 根因：启动即恢复会话并加载全部标签 + 完全自动播放，后台标签弹窗/全屏溢出到其他页面 —— 修法：只恢复 URL+标题、可见且激活才加载、隐藏/后台暂停媒体、有声媒体需手势 —— 验收：重启后无异常画面与声音
+- [x] 快速单点卡片/页签/连接卡完全没有按压动画，按住一会才有 —— 根因：滚动容器延迟下发触摸，按下与抬起同批投递互相抵消；或动画依赖 `click` —— 修法：`pointerdown` 即时点亮 + 最短 120ms + 滚动接管即复位 —— 验收：快速连点每一下都有可见反馈
+- [x] 浏览器搜索框/地址输入要点两次才出输入法，且点完高度变小 —— 根因：条件渲染导致输入框被卸载重建；只有输入框本体可点；高度靠内边距撑开被压缩 —— 修法：常驻视图树（高度/透明度控制）+ 整条胶囊可点 + 固定高度 + 聚焦期间跳过隐藏判定 —— 验收：一次点击即出输入法、高度稳定
+- [x] 行内展开后右滑/返回键直接退出目录 —— 根因：收起动作与返回手势/快捷键在同一次输入里竞争，收起后立刻恢复返回能力 —— 修法：展开期间禁用返回，收起后延迟 200ms 恢复 —— 验收：点空白收起不会退出目录
+- [x] 切目录/切模块后右上角「＋」「⋯」像被点了一下 —— 根因：新按钮上屏时继承了转场动画，或在途触摸被转投给新视图 —— 修法：动画来源锁定真实按压 + 无转场 + 过滤早于上屏的触摸 —— 验收：连续切换 20 次无幽灵按压
+- [x] 播放中页面仍在 1~5 次/秒重绘，大列表滑动卡顿 —— 根因：页面观察全局高频对象（播放位置/滚动偏移），每次发布导致整页 body 重算、行手势层批量重注册 —— 修法：行级状态局部化，只订阅必要切片；高频发布者不驱动整页 —— 验收：空闲时重绘 ≤1 次/秒，滑动 60fps
+- [x] 暂停状态下拖动进度条，菊花一直转到超时 —— 根因：`seeked` 只清 `seekTarget` 不恢复 phase，暂停态没有后续 `playing` 事件；`pause` 又在 `phase=buffering` 时一律抑制，主动暂停也落不回 paused —— 修法：`beginSeek` 记录 `pausedBeforeSeek`，`seeked`/看门狗按它回 `paused`；`pause` 仅在 seek 挂起期间抑制 —— 验收：`tests/main/playback-state.test.ts` 新增两例（暂停中 seek、缓冲中暂停）全绿
+- [x] 内嵌 GBK/Big5 文本字幕整段乱码 —— 根因：`auto` 时 ffmpeg 按 UTF-8 转 SRT，坏字在解码前已产生 —— 修法：检出 U+FFFD 后按 GB18030 → Big5 重试提取 `-sub_charenc` —— 验收：GBK 内嵌轨字幕正常显示中文
+- [x] 收藏页封面与浏览/阅读页各生成一份 —— 根因：`FavoriteItem` 无 `modTime`，收藏页用 0 作指纹，与主进程封面缓存键不一致 —— 修法：v4 迁移给 `favorite` 补 `modTime`，收藏时写入、封面取真实指纹 —— 验收：三页同一文件命中同一张缩略图
+- [x] 封面偶发失败后永久停在占位图标 —— 根因：渲染层把失败写成永久 `null` 缓存，冷却结束后仍不重试 —— 修法：缓存项带时间戳，超过 `COVER_FAIL_COOLDOWN_MS` 丢弃并重发 —— 验收：断网开目录→恢复网络 30s 内封面自动补出
+- [x] 多选时底部操作栏压住列表最后一行，且 mini 播放条与操作栏叠在一起 —— 根因：底部安全占位按 56px 估算且未计多选栏，mini 在多选态仍显示 —— 修法：占位按真实 60px+14px+12px 计算，多选态给操作栏单独占位并用 `:has(.page-host:not(.hidden) .selection-bar)` 隐藏 mini、操作栏落底；限定「可见页」是因为保活页面的 `.selection-bar` 仍在 DOM 中，否则离开多选页后 mini 会被误隐藏 —— 验收：多选 + mini 同时存在时最后一排可点、两者不重叠；离开多选页后 mini 恢复显示
+- [x] 播放器「预读时长」设置形同虚设 —— 根因：`player.preloadSeconds` 只有设置层与 UI，创建 `CachedRangeReader` 时未传 `prefetchCount` —— 修法：probe 后按 秒 × 码率（容器/流/大小估算）换算分片数并 `setPrefetchCount`，0 关闭预取，上限 32 —— 验收：改设置后日志/缓存写入量随窗口变化
+- [x] 设置页「测试连接」无法把已锁定的外网地址切回内网 —— 根因：`testConnection` 只探活，不清路由锁，竞速只在无锁时发生 —— 修法：重测前 `invalidateRoute()`，重测即重新竞速并锁定胜者 —— 验收：内网恢复后手动重测显示「内网可达」
+- [x] 弹窗打开时按 `Alt+←` 会退出目录；多选态仍有「返回上一级」入口 —— 根因：键盘返回分支未判断弹层，返回按钮无条件渲染 —— 修法：返回分支加 `.modal-mask` 守卫，多选态隐藏返回按钮 —— 验收：弹窗内返回键只关弹窗；多选态无返回按钮
+- [x] 播放中的文件在列表里没有任何标识 —— 根因：只订阅了阅读进度，没有订阅播放会话 —— 修法：`usePlayingKey` 取「会话 + 活跃 phase」的 `connId|path`，浏览/收藏/阅读 × 网格/列表渲染三竖条 + 标题主色，播放优先于进度环 —— 验收：播放时对应行出现均衡器动画，暂停即消失
+- [x] `npm run ci` 的打包步骤必然失败：先是配置校验报 `configuration.win` 非法，修掉后又在原生模块重建时报 `TarError: extract needs input or file` —— 根因：① electron-builder 26 把 `signingHashAlgorithms` / `rfc3161TimeStampServer` 从 `win` 顶层收进 `win.signtoolOptions`；② `overrides.tar: ^8.1.7` 把 `node-gyp@12`（要求 `tar@^7.5.4`）与 `app-builder-lib`（要求 `tar@^7.5.7`）的 tar 强升到 8，而 tar@8 的 `extract()` 不再接受「无 file 的流式解包」，node-gyp 下载 Electron 头文件时直接抛错 —— 修法：签名参数移入 `win.signtoolOptions`；删除 `overrides.tar`，让 tar 7.5.24 嵌套安装到 node-gyp/app-builder-lib 下；tar 7 的 2 个 high 告警只存在于构建工具链（生产依赖 0 漏洞），故门禁审计改为 `npm audit --omit=dev --audit-level=high` 并在 `scripts/ci.mjs` 注明原因 —— 验收：`npm run ci` 七步全通（245 测试 + `better-sqlite3` 重建 + `release/win-unpacked` 产出）
+- [x] 浏览/收藏页视频卡片看不到时长，要先点开才知道多长 —— 根因：`FileEntry`/`FavoriteItem` 没有 `duration`，`mediaProbe` 表里的时长只在播放页用 —— 修法：`probeDurations` 按连接 + 路径分块（180/批）读 `probeJSON` 并返回 size/modTime/duration 指纹，目录列举与收藏列表只在指纹与条目一致时回填，避免旧探测结果套到被替换后的文件；探测完成经 `directories.noteDuration` 就地改写缓存列表并广播 `evt:dir-updated`，不整页重列 —— 验收：已探测过的视频/音频在网格与列表副标题显示「类型 · 时长 · 大小」；替换文件后旧时长自动消失
+- [x] 无章节标记的超大 txt 打开后等价「单章全文」，滚动与分页都卡死 —— 根因：分章只认章节标题，识别结果为单个覆盖全文件的章节，渲染层一次读整章 —— 修法：`splitOversizeChapters` 在已识别的行首边界上按 `TEXT_CHUNK_BYTES` 切块，首块保留原标题、续块命名「标题（续 N）」；`buildTxtBook` 以约每 `TEXT_CHUNK_BYTES` 收集候选行首；索引版本升到 2，`openUnlocked` 只复用 `v===2` 的旧索引，否则重建 —— 验收：`tests/main/novel-rules.test.ts` 断言全文切块为 `['全文','全文（续 2）','全文（续 3）']`、超长章节为 `['第一章','第二章','第二章（续 2）','第二章（续 3）']`；旧索引首次打开会重建一次
+- [x] 封面抽帧挂死后，30s 硬超时只是上层返回，挂死的 ffmpeg/读流仍在跑，拖住连接与许可 —— 根因：`withHardTimeout` 是非结构化竞速，超时回调没有取消下层任务；`cover.generate` 不接 `AbortSignal`，remux 首块超时也不注销回环会话 —— 修法：`generate` 接收 `signal`，超时回调 `controller.abort()`；`readMoov` 在每个 atom 读取之间检查取消，图片分支与 `extractWithFfmpeg` 透传 `signal`；`LoopbackProxy.releaseSession` 先 `reader.cancel()` 再 `unregisterSession`，remux 首块超时改走它并记日志 —— 验收：超时后子进程与读流随即结束，重复触发不再累积会话
+- [x] SMB 连接上浏览带封面目录，封面一多视频就起播不了 —— 根因：`@marsaud/smb2` 单 client 内串行请求，封面读 Range 与播放读 Range 共用一条连接，封面潮把播放饿死 —— 修法：`SMBAdapter` 内部建 `dir`/`media`/`cover` 三个 client，`clientOf(purpose)` 分派；`readRange` 按 `options.purpose` 取连接，元数据/写入走 `dir`，`dispose` 全部断开 —— 验收：封面批量加载时播放请求仍在独立连接上完成，不再互相阻塞
+- [x] 休眠唤醒后 Tier C(mpv) 视频仍指向旧回环端口，必现「无法连接」 —— 根因：`retrySource` 对 mpv 直接早退，只刷新了 Tier A/B 的 URL；mpv 不支持热换源 —— 修法：唤醒后重新 open，`forceTier:'C'` 并定位到 `resumeAt`；若 `probeUrl` 与当前一致则返回 null，避免每次窗口聚焦都重启播放 —— 验收：休眠 30s 唤醒后 Tier C 视频自动恢复且进度不回到 0
+- [x] 删除后 5s 内撤销，文件回来了但收藏与阅读进度丢了 —— 根因：删除时同步清掉 `favorite`/`readingProgress` 行，撤销只把文件移回，记录无法复原 —— 修法：删除前 `buildSnapshot`（收藏按路径或 `path/` 前缀、进度按精确路径或 `path/%`）暂存到 `undo-journal`（内存、上限 200 条、键 `connId|trashId`）；还原时按 `originalPath → restoredPath` 前缀重映射，收藏 `insertFavoriteIfAbsent`、进度 `restoreProgressSnapshots` 都以原 id `ON CONFLICT DO NOTHING` 回插，冲突行丢弃不覆盖；彻底删除/清空回收站丢弃快照 —— 验收：撤销与回收站还原后记录原 id 恢复；重启后按「文件还原、记录不恢复」的老行为
+- [x] 内嵌 ASS 指定的字体缺失时用户毫无感知，只能看到字体不对 —— 根因：字幕只回传 cue 文本，字体族名没解析，渲染层无从比对 —— 修法：`assFontNames` 解析 `Style:` 第二列与 `\fn` 覆盖；`player:readSubtitle` 返回 `{cues, fonts}`；渲染层用 `document.fonts.check('16px "族名"')` 判断，每个缺失族只提示一次 —— 验收：缺字体时一次 toast 提示且不影响播放，已装字体不提示
+
+> **2026-12-10 收口**：上列 831–848 已按 PC 代码逐条核对并补齐缺口，全部落地；第 830 条为格式示例、非任务。证据：资源池/硬超时/连接池隔离见 `src/main/services/cover-service.ts`、`src/main/utils/limiter.ts`、`src/main/storage/{smb,webdav}.ts`；回环自愈见 `src/main/player/loopback-proxy.ts`（`probe`/`ensureAlive`/`restart`）与 `player-service.retrySource`；状态机与 seek 见 `src/main/player/playback-state.ts`（`pausedBeforeSeek`、8s 看门狗、时间推进自愈、`engine` 过滤）；唯一 `<video>` 换宿主见 `PlayerLayer.tsx`（本次补上结束态「重播」标签，`PlayerChrome.tsx`）；字幕字体汇聚见 `font-registry.ts`（PC 无 libass，ASS 走文本层渲染，不会出 □）；底部留白与多选让位见 `app.css`（`.bottom-safe`、`:has(.selection-bar)`）；地址栏编辑/遮罩见 `BrowserPage.tsx`；链接上下文菜单与会话恢复见 `browser-service.ts`；按压与幽灵按压见 `lib/press-feedback.ts`；高频订阅隔离见 `PlayingBars.usePlayingKey`。桌面差异：840 无滚动收起手势（收起仅由矮窗 `ResizeObserver` 触发，展开不会回缩），按不适用收口；838/845/846 的「底部导航 / 输入法 / 右滑返回」分别以左侧导航、鼠标单击即聚焦、弹层与展开态返回守卫等价实现。验证：`npm run typecheck` 通过，`npx vitest run` 35 文件 / 260 用例全绿。

@@ -15,6 +15,10 @@ const steps = [
   ['TypeScript', 'npm', ['run', 'typecheck']],
   ['Prettier', 'npm', ['run', 'format:check']],
   ['ESLint', 'npm', ['run', 'lint']],
+  // 只审计随应用分发的依赖：node-gyp / app-builder-lib 等打包工具需要的 tar@7 存在 high 级
+  // 告警（tar@8 才修复），但 tar@8 会破坏 node-gyp@12 的头文件解包，导致 electron-builder 无法重建
+  // better-sqlite3。生产依赖目前 0 漏洞，故按 --omit=dev 收敛范围。
+  ['npm audit', 'npm', ['audit', '--omit=dev', '--audit-level=high']],
   ['Vitest', 'npx', ['vitest', 'run', '--coverage']],
   ['electron-vite build', 'npm', ['run', 'build']]
 ]

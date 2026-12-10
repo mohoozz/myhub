@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { recordCacheHit } from '../cache/metrics'
 
 export interface SegmentCacheOptions {
   root: string
@@ -92,13 +93,18 @@ export class SegmentCache {
     await this.ensureLoaded()
     const file = this.fileOf(key, index)
     const entry = this.entries.get(join(key, `seg-${index}.bin`))
-    if (!entry) return null
+    if (!entry) {
+      recordCacheHit('mediaSegments', false)
+      return null
+    }
     try {
       const bytes = await readFile(file)
       entry.at = Date.now()
+      recordCacheHit('mediaSegments', true)
       return bytes
     } catch {
       this.forget(join(key, `seg-${index}.bin`), entry.size)
+      recordCacheHit('mediaSegments', false)
       return null
     }
   }

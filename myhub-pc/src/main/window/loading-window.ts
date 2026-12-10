@@ -48,7 +48,8 @@ export function createLoadingWindow(): BrowserWindow {
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      webSecurity: true
     }
   })
 

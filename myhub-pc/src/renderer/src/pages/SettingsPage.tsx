@@ -19,6 +19,7 @@ import { Icon, type IconName } from '../lib/icons'
 import { useApp } from '../store/app-store'
 import { ConnectionPanel } from '../components/ConnectionPanel'
 import { Modal } from '../components/Modal'
+import { DownloadsQueue } from '../components/DownloadsQueue'
 import { TrashPanel } from './FavoritesPage'
 
 const SECTIONS = [
@@ -28,6 +29,7 @@ const SECTIONS = [
   { id: 'display', label: '显示', icon: 'palette' },
   { id: 'browser', label: '浏览器', icon: 'globe' },
   { id: 'storage', label: '存储与缓存', icon: 'hard-drive' },
+  { id: 'downloads', label: '离线下载', icon: 'download' },
   { id: 'security', label: '安全', icon: 'shield' },
   { id: 'data', label: '数据', icon: 'package' },
   { id: 'shortcuts', label: '快捷键', icon: 'zap' },
@@ -169,14 +171,10 @@ export function SettingsPage(): JSX.Element {
   const consumeSection = useApp((state) => state.consumeSection)
   const setLocked = useApp((state) => state.setLocked)
   const toast = useApp((state) => state.toast)
+  const refreshDownloads = useApp((state) => state.refreshDownloads)
 
   const [active, setActive] = useState<SectionId>('connections')
   const [usage, setUsage] = useState<CacheUsage | null>(null)
-  const [playerUsage, setPlayerUsage] = useState<{
-    bytes: number
-    files: number
-    limitBytes: number
-  } | null>(null)
   const [storageUsage, setStorageUsage] = useState<AppStorageUsage | null>(null)
   const [licenses, setLicenses] = useState<LicenseFile[] | null>(null)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
@@ -260,8 +258,6 @@ export function SettingsPage(): JSX.Element {
     const outcome = await api.app.cacheUsage()
     if (outcome.ok) setUsage(outcome.data)
     else toast(outcome.error.message, 'error')
-    const playerOutcome = await api.player.cacheUsage()
-    if (playerOutcome.ok) setPlayerUsage(playerOutcome.data)
   }, [toast])
 
   const loadLogs = useCallback(async (): Promise<void> => {
@@ -300,6 +296,7 @@ export function SettingsPage(): JSX.Element {
     if (active === 'about' && !storageUsage) void loadStorageUsage()
     if (active === 'about' && !licenses) void loadLicenses()
     if (active === 'security' && !security) void loadSecurity()
+    if (active === 'downloads') void refreshDownloads()
   }, [
     active,
     logs,
@@ -309,7 +306,8 @@ export function SettingsPage(): JSX.Element {
     loadLogs,
     loadStorageUsage,
     loadLicenses,
-    loadSecurity
+    loadSecurity,
+    refreshDownloads
   ])
 
   const clearCache = async (partition: CachePartition): Promise<void> => {
@@ -322,21 +320,7 @@ export function SettingsPage(): JSX.Element {
     await loadUsage()
   }
 
-  const clearPlayerCache = async (): Promise<void> => {
-    const outcome = await api.player.clearCache()
-    if (!outcome.ok) {
-      toast(outcome.error.message, 'error')
-      return
-    }
-    toast(`已释放 ${formatBytes(outcome.data.freedBytes)} 播放缓存`)
-    await loadUsage()
-  }
-
-  const clearPartition = async (partition: CachePartition | 'mediaSegments'): Promise<void> => {
-    if (partition === 'mediaSegments') {
-      await clearPlayerCache()
-      return
-    }
+  const clearPartition = async (partition: CachePartition): Promise<void> => {
     await clearCache(partition)
   }
 
@@ -434,6 +418,31 @@ export function SettingsPage(): JSX.Element {
     }
   }
 
+  /** 下载更新包：进度经 evt:update-status 广播，这里只负责触发与报错 */
+  const downloadUpdate = async (): Promise<void> => {
+    const outcome = await api.app.downloadUpdate()
+    if (!outcome.ok) {
+      toast(outcome.error.message, 'error')
+      return
+    }
+    setUpdateResult(outcome.data)
+  }
+
+  /** 重启并安装：先落盘进度再退出，失败留在当前版本 */
+  const installUpdate = async (): Promise<void> => {
+    const outcome = await api.app.installUpdate()
+    if (!outcome.ok) toast(`安装失败：${outcome.error.message}`, 'error')
+  }
+
+  useEffect(
+    () =>
+      api.on('evt:update-status', (status) => {
+        setUpdateResult(status)
+        setCheckingUpdate(status.status === 'checking' || status.status === 'downloading')
+      }),
+    []
+  )
+
   const openLicense = async (path: string): Promise<void> => {
     const outcome = await api.app.openLicense(path)
     if (!outcome.ok) toast(outcome.error.message, 'error')
@@ -449,18 +458,8 @@ export function SettingsPage(): JSX.Element {
       .filter((group) => group.items.length > 0)
   }, [])
 
-  const partitions = useMemo(
-    () => [
-      ...(usage?.partitions ?? []),
-      {
-        id: 'mediaSegments' as const,
-        label: '媒体分片',
-        bytes: playerUsage?.bytes ?? 0,
-        files: playerUsage?.files ?? 0
-      }
-    ],
-    [usage, playerUsage]
-  )
+  const partitions = useMemo(() => usage?.partitions ?? [], [usage])
+  const metrics = useMemo(() => usage?.metrics ?? [], [usage])
   const total = partitions.reduce((sum, partition) => sum + partition.bytes, 0)
   const downloadsDir = settings['downloads.directory'] || info?.downloadsDir || '—'
 
@@ -783,6 +782,25 @@ export function SettingsPage(): JSX.Element {
                   onChange={(next) => void setSetting('browse.showFeedEntry', next)}
                 />
               </div>
+
+              <div className="group">
+                <div className="gh">系统集成</div>
+                <ToggleRow
+                  label="关闭时最小化到托盘"
+                  hint="开启后点关闭按钮仅隐藏窗口，从托盘菜单「退出」才真正退出"
+                  value={settings['window.closeToTray']}
+                  onChange={(next) => void setSetting('window.closeToTray', next)}
+                />
+                <ToggleRow
+                  label="桌面通知"
+                  hint="下载完成 / 离线缓存完成时提醒，点击聚焦并跳到对应页面"
+                  value={settings['notifications.enabled']}
+                  onChange={(next) => void setSetting('notifications.enabled', next)}
+                />
+                <Row label="全屏快捷键" hint="mac 为 Ctrl+Cmd+F；Windows / Linux 为 F11">
+                  <span className="val mono">{isMac ? 'Ctrl+Cmd+F' : 'F11'}</span>
+                </Row>
+              </div>
             </>
           )}
 
@@ -936,14 +954,19 @@ export function SettingsPage(): JSX.Element {
                   <button
                     type="button"
                     className="btn gh sm"
-                    onClick={() => void clearCache('all').then(() => clearPlayerCache())}
+                    onClick={() => void clearCache('all')}
                   >
                     全部清理
                   </button>
                 </div>
                 {partitions.map((partition) => (
                   <div className="cache-row" key={partition.id}>
-                    <span style={{ width: 96 }}>{partition.label}</span>
+                    <span
+                      style={{ width: 96 }}
+                      title={`分区上限 ${formatBytes(partition.quotaBytes)}`}
+                    >
+                      {partition.label}
+                    </span>
                     <div className="cbar">
                       <i
                         style={{
@@ -953,7 +976,9 @@ export function SettingsPage(): JSX.Element {
                         }}
                       />
                     </div>
-                    <span className="csize">{formatBytes(partition.bytes)}</span>
+                    <span className="csize" title={`分区上限 ${formatBytes(partition.quotaBytes)}`}>
+                      {formatBytes(partition.bytes)}
+                    </span>
                     <button
                       type="button"
                       className="btn gh sm"
@@ -962,6 +987,23 @@ export function SettingsPage(): JSX.Element {
                       清理
                     </button>
                   </div>
+                ))}
+              </div>
+
+              <div className="group">
+                <div className="gh">缓存命中率</div>
+                {metrics.map((metric) => (
+                  <Row
+                    key={metric.id}
+                    label={metric.label}
+                    hint={`命中 ${metric.hits} / 未命中 ${metric.misses}`}
+                  >
+                    <span className="faint">
+                      {metric.hits + metric.misses > 0
+                        ? `${Math.round(metric.hitRate * 100)}%`
+                        : '—'}
+                    </span>
+                  </Row>
                 ))}
               </div>
 
@@ -1065,6 +1107,30 @@ export function SettingsPage(): JSX.Element {
                 </div>
               </div>
               <TrashPanel />
+            </>
+          )}
+
+          {active === 'downloads' && (
+            <>
+              <div className="group">
+                <div className="gh">离线下载队列</div>
+                <Row label="下载目录" hint={downloadsDir}>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn gh sm"
+                      onClick={() => void chooseDownloadsDir()}
+                    >
+                      选择…
+                    </button>
+                  </div>
+                </Row>
+                <div className="srow faint">
+                  完整文件落到下载目录，与边下边播的分片缓存互不复用；支持暂停后续传（
+                  <span className="mono">.myhub-part</span>）。
+                </div>
+              </div>
+              <DownloadsQueue />
             </>
           )}
 
@@ -1177,16 +1243,51 @@ export function SettingsPage(): JSX.Element {
                   }
                   hint={info ? `版本 ${info.version}` : undefined}
                 >
-                  <button
-                    type="button"
-                    className="btn gh sm"
-                    disabled={checkingUpdate}
-                    onClick={() => void checkUpdates()}
-                  >
-                    {checkingUpdate ? '检查中…' : '检查更新'}
-                  </button>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn gh sm"
+                      disabled={checkingUpdate}
+                      onClick={() => void checkUpdates()}
+                    >
+                      {checkingUpdate && updateResult?.status !== 'downloading'
+                        ? '检查中…'
+                        : '检查更新'}
+                    </button>
+                    {updateResult?.status === 'downloading' ? (
+                      <span className="val">
+                        {updateResult.percent !== undefined
+                          ? `${Math.round(updateResult.percent)}%`
+                          : '下载中…'}
+                      </span>
+                    ) : null}
+                    {updateResult?.status === 'available' ? (
+                      <button
+                        type="button"
+                        className="btn pri sm"
+                        onClick={() => void downloadUpdate()}
+                      >
+                        下载更新
+                      </button>
+                    ) : null}
+                    {updateResult?.status === 'downloaded' ? (
+                      <button
+                        type="button"
+                        className="btn pri sm"
+                        onClick={() => void installUpdate()}
+                      >
+                        重启并安装
+                      </button>
+                    ) : null}
+                  </div>
                 </Row>
                 {updateResult ? <div className="srow faint">{updateResult.message}</div> : null}
+                <ToggleRow
+                  label="自动检查更新"
+                  hint="启动后静默检查一次；开发态或未配置更新源时自动跳过"
+                  value={settings['updates.autoCheck']}
+                  onChange={(next) => void setSetting('updates.autoCheck', next)}
+                />
                 <Row label="Electron / Chromium / Node">
                   <span className="val mono" style={{ fontSize: 11 }}>
                     {info ? `${info.electron} / ${info.chrome} / ${info.node}` : '—'}

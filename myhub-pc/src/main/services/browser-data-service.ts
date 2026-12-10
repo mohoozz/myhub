@@ -53,11 +53,7 @@ export class BrowserDataService {
     }
   }
 
-  addBookmark(input: {
-    title: string
-    url: string
-    favicon?: string | null
-  }): BrowserBookmark {
+  addBookmark(input: { title: string; url: string; favicon?: string | null }): BrowserBookmark {
     const record = upsertBookmark(ensureDb(), {
       title: input.title || input.url,
       url: input.url,
@@ -80,11 +76,7 @@ export class BrowserDataService {
     )
   }
 
-  recordHistory(input: {
-    title: string
-    url: string
-    favicon?: string | null
-  }): number {
+  recordHistory(input: { title: string; url: string; favicon?: string | null }): number {
     const db = ensureDb()
     const id = insertHistory(db, input)
     try {

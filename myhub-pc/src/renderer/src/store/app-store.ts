@@ -6,6 +6,8 @@ import type {
   ReadingProgressItem,
   TransferState
 } from '@shared/types'
+import type { DownloadQueueSnapshot } from '@shared/downloads'
+import type { UpdateCheckResult } from '@shared/ipc'
 import type { SettingsKey, SettingsSnapshot } from '@shared/settings'
 import { DEFAULT_SETTINGS } from '@shared/settings'
 import { api, errorText } from '../lib/api'
@@ -67,6 +69,13 @@ interface AppState {
   favorites: FavoriteItem[]
   reading: ReadingProgressItem[]
   transfers: TransferState[]
+  /** 离线下载队列（PC-606） */
+  downloads: DownloadQueueSnapshot
+  downloadsOpen: boolean
+  /** 自动更新状态（关于页 / 托盘共用） */
+  updateStatus: UpdateCheckResult | null
+  /** 当前显示器像素比：封面按 dpr 解码，跨屏拖动不糊 */
+  dpr: number
   dark: boolean
   /** 应用锁：启动 / 最小化 / 锁屏后进入，验证通过才解除 */
   locked: boolean
@@ -89,6 +98,10 @@ interface AppState {
   applyTestState(id: string, state: ConnectionTestState): void
   consumeSection(): string | null
   setCheatSheetOpen(open: boolean): void
+  setDownloadsOpen(open: boolean): void
+  applyDownloads(snapshot: DownloadQueueSnapshot): void
+  refreshDownloads(): Promise<void>
+  applyDpr(dpr: number): void
   requestLocate(connId: string, path: string): void
   clearLocate(): void
   openViewer(target: ViewerTarget): void
@@ -114,6 +127,10 @@ export const useApp = create<AppState>((set, get) => ({
   favorites: [],
   reading: [],
   transfers: [],
+  downloads: { tasks: [], activeId: null },
+  downloadsOpen: false,
+  updateStatus: null,
+  dpr: window.devicePixelRatio || 1,
   dark: false,
   locked: false,
   sidebarOpen: false,
@@ -190,6 +207,17 @@ export const useApp = create<AppState>((set, get) => ({
 
     api.on('evt:connection-test', ({ id, state }) => get().applyTestState(id, state))
 
+    // 离线下载队列：主进程按 350ms 节流广播整份快照，这里直接覆盖
+    api.on('evt:downloads', (snapshot) => get().applyDownloads(snapshot))
+
+    api.on('evt:update-status', (status) => set({ updateStatus: status }))
+
+    // 跨屏拖动 / 系统缩放变化：只同步像素比，封面按新 dpr 重新解码
+    api.on('evt:display-changed', ({ scaleFactor }) => get().applyDpr(scaleFactor))
+    watchDpr()
+
+    void get().refreshDownloads()
+
     api.on('evt:navigate', ({ page, payload }) => {
       // 播放器/音乐等全屏路由在对应里程碑接入前不落到导航页，避免出现无内容的白屏
       if (!isPageId(page)) return
@@ -199,10 +227,6 @@ export const useApp = create<AppState>((set, get) => ({
           : null
       set({ settingsSection: section })
       get().navigate(page)
-    })
-
-    api.on('evt:open-files', ({ files }) => {
-      if (files.length > 0) get().toast(`收到 ${files.length} 个文件，文件打开将在 M1 支持`)
     })
 
     api.on('evt:log', () => {
@@ -338,6 +362,30 @@ export const useApp = create<AppState>((set, get) => ({
     set({ cheatSheetOpen: open })
   },
 
+  setDownloadsOpen(open) {
+    set({ downloadsOpen: open })
+  },
+
+  applyDownloads(snapshot) {
+    set({ downloads: snapshot })
+  },
+
+  async refreshDownloads() {
+    try {
+      const outcome = await api.downloads.list()
+      if (!outcome.ok) throw new Error(outcome.error.message)
+      set({ downloads: outcome.data })
+    } catch {
+      // 队列查询失败不打扰用户：托盘与设置页仍可重新拉取
+    }
+  },
+
+  applyDpr(dpr) {
+    const next = dpr > 0 ? dpr : 1
+    if (Math.abs(get().dpr - next) < 0.01) return
+    set({ dpr: next })
+  },
+
   toast(text, kind = 'info', action) {
     const id = ++toastSeed
     set((state) => ({
@@ -388,6 +436,26 @@ function unwrapReading(
 let readingRefreshTimer: number | null = null
 let readingRefreshing = false
 let readingRefreshAgain = false
+
+let dprWatching = false
+
+/** 监听像素比变化：系统缩放 / 窗口拖到另一块屏（媒体查询随 dpr 变化需重新注册） */
+function watchDpr(): void {
+  if (dprWatching) return
+  dprWatching = true
+  const update = (): void => useApp.getState().applyDpr(window.devicePixelRatio || 1)
+  window.addEventListener('resize', update)
+  const watch = (): void => {
+    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+    const onChange = (): void => {
+      query.removeEventListener('change', onChange)
+      update()
+      watch()
+    }
+    query.addEventListener('change', onChange)
+  }
+  watch()
+}
 
 function scheduleReadingRefresh(): void {
   if (readingRefreshTimer !== null) return

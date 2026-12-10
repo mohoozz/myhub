@@ -16,6 +16,7 @@ import { useApp } from '../store/app-store'
 import { usePlayer } from '../store/player-store'
 import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Cover } from '../components/Cover'
+import { PlayingBars, usePlayingKey } from '../components/PlayingBars'
 import { Modal } from '../components/Modal'
 
 const TYPE_ICON: Record<ReadingProgressItem['mediaType'], IconName> = {
@@ -127,6 +128,7 @@ export function ReadingPage(): JSX.Element {
   }, [multiMode, page])
 
   const linesStyle = { '--name-lines': fileNameLines } as CSSProperties
+  const playingKey = usePlayingKey()
 
   const selectedItems = useMemo(
     () => reading.filter((item) => selection.has(keyOf(item))),
@@ -373,6 +375,7 @@ export function ReadingPage(): JSX.Element {
             {reading.map((item) => {
               const key = keyOf(item)
               const selected = selection.has(key)
+              const playing = playingKey === key
               return (
                 <div
                   key={key}
@@ -380,7 +383,8 @@ export function ReadingPage(): JSX.Element {
                     'gcard',
                     'reading-card',
                     selected ? 'sel' : '',
-                    item.finished ? 'finished' : ''
+                    item.finished ? 'finished' : '',
+                    playing ? 'playing' : ''
                   ]
                     .filter(Boolean)
                     .join(' ')}
@@ -394,6 +398,11 @@ export function ReadingPage(): JSX.Element {
                   <div className="cover">
                     {renderCover(item, 34)}
                     <span className="badge-kind">{MEDIA_TYPE_LABEL[item.mediaType] ?? '文件'}</span>
+                    {playing ? (
+                      <span className="play-badge">
+                        <PlayingBars />
+                      </span>
+                    ) : null}
                     {multiMode ? (
                       <span className={selected ? 'pick-mark on' : 'pick-mark'}>
                         {selected ? <Icon name="check" size={11} /> : null}
@@ -419,6 +428,7 @@ export function ReadingPage(): JSX.Element {
             {reading.map((item) => {
               const key = keyOf(item)
               const selected = selection.has(key)
+              const playing = playingKey === key
               return (
                 <div
                   key={key}
@@ -426,7 +436,8 @@ export function ReadingPage(): JSX.Element {
                     'lrow',
                     'reading-row',
                     selected ? 'sel' : '',
-                    item.finished ? 'finished' : ''
+                    item.finished ? 'finished' : '',
+                    playing ? 'playing' : ''
                   ]
                     .filter(Boolean)
                     .join(' ')}
@@ -458,6 +469,7 @@ export function ReadingPage(): JSX.Element {
                       {progressText(item)}
                     </span>
                   </div>
+                  {playing ? <PlayingBars /> : null}
                   <button
                     type="button"
                     className="tbtn reading-more"

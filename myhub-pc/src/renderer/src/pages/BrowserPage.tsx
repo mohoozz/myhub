@@ -17,12 +17,7 @@ import type {
   BrowserState,
   BrowserTab
 } from '@shared/browser'
-import {
-  resolveAddressInput,
-  siteHue,
-  siteMonogram,
-  urlParts
-} from '@shared/browser'
+import { resolveAddressInput, siteHue, siteMonogram, urlParts } from '@shared/browser'
 import { formatBytes } from '@shared/format'
 import type { BrowserSearchEngine } from '@shared/settings'
 import { api } from '../lib/api'
@@ -170,9 +165,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
   const orderedTabs = useMemo(() => {
     if (stripOrder.length !== state.tabs.length) return state.tabs
     const byId = new Map(state.tabs.map((tab) => [tab.id, tab]))
-    return stripOrder
-      .map((id) => byId.get(id))
-      .filter((tab): tab is BrowserTab => Boolean(tab))
+    return stripOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTab => Boolean(tab))
   }, [stripOrder, state.tabs])
 
   // FLIP：顺序变化时让其余标签从旧位置平滑滑到新位置（拖动中的标签由指针接管）
@@ -898,10 +891,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
               }}
             >
               <span className="baddr-ico">
-                <Icon
-                  name={hasPage ? (parts.secure ? 'lock' : 'globe') : 'search'}
-                  size={13}
-                />
+                <Icon name={hasPage ? (parts.secure ? 'lock' : 'globe') : 'search'} size={13} />
               </span>
               {editing ? (
                 <input
@@ -1010,12 +1000,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
           >
             <Icon name="chevron-down" size={13} />
           </button>
-          <button
-            type="button"
-            className="bbtn"
-            aria-label="关闭查找"
-            onClick={closeFind}
-          >
+          <button type="button" className="bbtn" aria-label="关闭查找" onClick={closeFind}>
             <Icon name="x" size={13} />
           </button>
         </div>
@@ -1175,12 +1160,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
         {panel === 'history' ? (
           <div className="bpanel">
             <div className="bpanel-head">
-              <button
-                type="button"
-                className="tbtn"
-                aria-label="返回"
-                onClick={closePanel}
-              >
+              <button type="button" className="tbtn" aria-label="返回" onClick={closePanel}>
                 <Icon name="arrow-left" size={15} />
               </button>
               <span className="bpanel-title">历史记录</span>
@@ -1345,8 +1325,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
                 <div className="bempty">没有下载任务</div>
               ) : (
                 downloads.map((task) => {
-                  const ratio =
-                    task.total > 0 ? Math.min(1, task.received / task.total) : 0
+                  const ratio = task.total > 0 ? Math.min(1, task.received / task.total) : 0
                   return (
                     <div className="brow bdl" key={task.id}>
                       <span className="brow-fav">
@@ -1465,12 +1444,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
       </div>
 
       {collapsed ? (
-        <button
-          type="button"
-          className="bcapsule"
-          onClick={expandToolbar}
-          aria-label="展开工具栏"
-        >
+        <button type="button" className="bcapsule" onClick={expandToolbar} aria-label="展开工具栏">
           <Icon name={hasPage && parts.secure ? 'lock' : 'globe'} size={12} />
           <b>{hasPage ? displayHost : '新标签页'}</b>
           <Icon name="chevron-down" size={12} className="bcapsule-chevron" />
@@ -1483,11 +1457,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
           onClose={() => setShortcutDraft(null)}
           footer={
             <>
-              <button
-                type="button"
-                className="btn gh"
-                onClick={() => setShortcutDraft(null)}
-              >
+              <button type="button" className="btn gh" onClick={() => setShortcutDraft(null)}>
                 取消
               </button>
               <button type="button" className="btn pri" onClick={() => void saveShortcut()}>

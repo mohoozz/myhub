@@ -222,3 +222,46 @@ export function singleChapter(totalBytes: number, contentStart = 0): RuleDetecti
     chapters: [{ title: '全文', startByte: contentStart, endByte: totalBytes }]
   }
 }
+
+/**
+ * 超长章节按字节上限切分（§14.11：无章节标记的巨文件等价「单章全文」）。
+ *
+ * `boundaries` 是建索引扫描时记录的行首偏移（≈每 `maxBytes` 一个），
+ * 切点只落在行首，避免把一个多字节字符/一行正文劈成两半。
+ * 首段沿用原标题，续段标题加「（续 N）」，保证目录里可辨认。
+ */
+export function splitOversizeChapters(
+  detection: RuleDetection,
+  boundaries: number[],
+  maxBytes: number
+): RuleDetection {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return detection
+  const sorted = [...boundaries].sort((a, b) => a - b)
+  const chapters: DetectedChapter[] = []
+  for (const chapter of detection.chapters) {
+    const span = chapter.endByte - chapter.startByte
+    if (span <= maxBytes) {
+      chapters.push(chapter)
+      continue
+    }
+    const cuts: number[] = []
+    for (const boundary of sorted) {
+      if (boundary <= chapter.startByte) continue
+      if (boundary >= chapter.endByte) break
+      cuts.push(boundary)
+    }
+    const edges = [chapter.startByte, ...cuts, chapter.endByte]
+    const parts = edges.length - 1
+    for (let index = 0; index < parts; index += 1) {
+      const start = edges[index]
+      const end = edges[index + 1]
+      if (end - start <= 0) continue
+      chapters.push({
+        title: index === 0 ? chapter.title : `${chapter.title}（续 ${index + 1}）`,
+        startByte: start,
+        endByte: end
+      })
+    }
+  }
+  return { ruleID: detection.ruleID, chapters }
+}

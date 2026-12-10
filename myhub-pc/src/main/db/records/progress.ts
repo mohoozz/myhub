@@ -178,3 +178,72 @@ export function deleteProgressPath(db: SqlDatabase, connectionID: string, path: 
     .run(connectionID, `${escapeLike(path)}/%`)
   return exact.changes + prefix.changes
 }
+
+/** 删除前的阅读进度快照（§14.25 撤销）：含自增 id，目录场景带上子路径 */
+export interface ProgressSnapshotRow {
+  id: number
+  connectionID: string
+  filePath: string
+  mediaType: string
+  title: string
+  cover: string | null
+  progressJSON: string
+  percent: number
+  finished: number
+  updatedAt: number
+  fileSize: number
+  modTime: number
+}
+
+interface RawSnapshotRow extends Omit<ProgressSnapshotRow, 'connectionID'> {
+  connectionID: string
+}
+
+export function snapshotProgressPath(
+  db: SqlDatabase,
+  connectionID: string,
+  path: string
+): ProgressSnapshotRow[] {
+  return db
+    .prepare(
+      `SELECT id, connectionID, filePath, mediaType, title, cover, progressJSON,
+              percent, finished, updatedAt, fileSize, modTime
+       FROM readingProgress
+       WHERE connectionID = ? AND (filePath = ? OR filePath LIKE ? ESCAPE '\\')
+       ORDER BY id`
+    )
+    .all<RawSnapshotRow>(connectionID, path, `${escapeLike(path)}/%`)
+}
+
+/**
+ * 撤销回插：保留原 id 与更新时间；同 id / 同路径已有记录时丢弃（不覆盖新产生的进度）。
+ * 返回实际插入条数。
+ */
+export function restoreProgressSnapshots(db: SqlDatabase, rows: ProgressSnapshotRow[]): number {
+  if (rows.length === 0) return 0
+  const statement = db.prepare(
+    `INSERT INTO readingProgress
+       (id, connectionID, filePath, mediaType, title, cover, progressJSON, percent, finished,
+        updatedAt, fileSize, modTime)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO NOTHING`
+  )
+  let inserted = 0
+  for (const row of rows) {
+    inserted += statement.run(
+      row.id,
+      row.connectionID,
+      row.filePath,
+      row.mediaType,
+      row.title,
+      row.cover,
+      row.progressJSON,
+      row.percent,
+      row.finished,
+      row.updatedAt,
+      row.fileSize,
+      row.modTime
+    ).changes
+  }
+  return inserted
+}

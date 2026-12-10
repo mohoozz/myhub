@@ -26,6 +26,29 @@ export interface PlayerFeedback {
   hint?: string
 }
 
+/** 已提示过的缺失字体（一次运行内每种字体只提示一次，§14.21） */
+const warnedFonts = new Set<string>()
+
+/**
+ * ASS/SSA 声明的字体在本机是否存在：桌面端不跑 libass，缺字体只会回落系统字体，
+ * 因此只提示一次、不中断播放。
+ */
+function warnMissingSubtitleFonts(fonts: string[]): void {
+  for (const family of fonts) {
+    if (warnedFonts.has(family)) continue
+    let available = true
+    try {
+      available = document.fonts.check(`16px "${family.replace(/"/g, '')}"`)
+    } catch {
+      // 字体族名非法时不做提示
+      available = true
+    }
+    if (available) continue
+    warnedFonts.add(family)
+    useApp.getState().toast(`字幕字体「${family}」未安装，已用系统字体显示`, 'info')
+  }
+}
+
 export interface OpenPlayerOptions {
   startAt?: number
   audioTrack?: number
@@ -705,12 +728,13 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       }
       set({ subtitleTrackId: trackId, subtitleVisible: true })
       try {
-        const cues = unwrap(await api.player.readSubtitle(trackId))
+        const payload = unwrap(await api.player.readSubtitle(trackId))
         if (get().subtitleTrackId === trackId) {
           set({
-            subtitleCues: cues,
+            subtitleCues: payload.cues,
             subtitleDelay: useApp.getState().settings['player.subtitleDelay']
           })
+          warnMissingSubtitleFonts(payload.fonts)
         }
       } catch (error) {
         useApp.getState().toast(`字幕加载失败：${errorText(error)}`, 'error')

@@ -102,6 +102,32 @@ export function parseSubtitle(input: string, format: 'srt' | 'ass' | 'ssa' | 'vt
   return format === 'ass' || format === 'ssa' ? parseAss(input) : parseSrt(input)
 }
 
+/**
+ * 字幕声明使用的字体族（§14.21）：
+ * - `Style: 名称,字体名,...` 里的 Fontname；
+ * - Dialogue 行内 `{\fn字体名}` 覆盖。
+ * 桌面端不跑 libass，缺字体只会回落到系统字体（不会出方框），
+ * 因此这里只负责「把缺的字体报给渲染层提示一次」，不阻塞播放。
+ */
+export function assFontNames(input: string): string[] {
+  const names = new Set<string>()
+  const text = input.replace(/^\uFEFF/, '')
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (/^style:/i.test(line)) {
+      // Style: Name, Fontname, Fontsize, ...
+      const fields = line.slice(line.indexOf(':') + 1).split(',')
+      const family = (fields[1] ?? '').trim()
+      if (family && family.toLowerCase() !== 'default') names.add(family)
+    }
+    for (const match of line.matchAll(/\\fn([^\\}]+)/gi)) {
+      const family = match[1].trim()
+      if (family) names.add(family)
+    }
+  }
+  return [...names]
+}
+
 /** 字节 → UTF-8 文本（内嵌轨道按设置强制解码，外挂走检测） */
 export function decodeSubtitle(bytes: Buffer, setting: EmbeddedSubtitleEncoding = 'auto'): string {
   let label: string
@@ -166,37 +192,32 @@ export interface ExtractResult {
   format: 'srt'
 }
 
-/**
- * 内嵌字幕轨提取：统一转为 SRT（ASS 特效不保留，但文字与时间轴完整）。
- * `streamIndex` 为 ffprobe 绝对序号，`-map 0:<index>` 精确定位。
- */
-export function extractEmbeddedSubtitle(options: {
-  ffmpegPath: string
-  sourceUrl: string
-  streamIndex: number
-  encoding: EmbeddedSubtitleEncoding
-  timeoutMs?: number
-}): Promise<ExtractResult> {
+/** 跑一次 ffmpeg 提取，返回 SRT 字节（编码转换由调用方决定） */
+function runExtract(
+  ffmpegPath: string,
+  sourceUrl: string,
+  streamIndex: number,
+  extraArgs: string[],
+  timeoutMs: number
+): Promise<Buffer> {
   const args = [
+    ...extraArgs,
     '-hide_banner',
     '-loglevel',
     'error',
     '-nostdin',
     '-i',
-    options.sourceUrl,
+    sourceUrl,
     '-map',
-    `0:${options.streamIndex}`,
+    `0:${streamIndex}`,
     '-c:s',
     'srt',
     '-f',
     'srt',
     'pipe:1'
   ]
-  if (options.encoding !== 'auto') {
-    args.unshift('-sub_charenc', options.encoding === 'gbk' ? 'GBK' : options.encoding)
-  }
   return new Promise((resolve, reject) => {
-    const child = spawn(options.ffmpegPath, args, {
+    const child = spawn(ffmpegPath, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -205,7 +226,7 @@ export function extractEmbeddedSubtitle(options: {
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
       reject(new Error('内嵌字幕提取超时'))
-    }, options.timeoutMs ?? 30_000)
+    }, timeoutMs)
     child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
     child.stderr?.on('data', (chunk: Buffer) => errors.push(chunk))
     child.once('error', (error) => {
@@ -218,8 +239,52 @@ export function extractEmbeddedSubtitle(options: {
         reject(new Error(Buffer.concat(errors).toString('utf8').trim() || '字幕提取失败'))
         return
       }
-      const bytes = Buffer.concat(chunks)
-      resolve({ text: decodeSubtitle(bytes, options.encoding), format: 'srt' })
+      resolve(Buffer.concat(chunks))
     })
   })
+}
+
+/**
+ * 内嵌字幕轨提取：统一转为 SRT（ASS 特效不保留，但文字与时间轴完整）。
+ * `streamIndex` 为 ffprobe 绝对序号，`-map 0:<index>` 精确定位。
+ * `auto` 时 ffmpeg 默认按 UTF-8 转码，GBK/Big5 源会整段变成替换符：
+ * 检出替换符后按 GB18030 → Big5 重试一次，避免内嵌中文字幕乱码。
+ */
+export async function extractEmbeddedSubtitle(options: {
+  ffmpegPath: string
+  sourceUrl: string
+  streamIndex: number
+  encoding: EmbeddedSubtitleEncoding
+  timeoutMs?: number
+}): Promise<ExtractResult> {
+  const timeoutMs = options.timeoutMs ?? 30_000
+  const explicit =
+    options.encoding === 'auto'
+      ? []
+      : ['-sub_charenc', options.encoding === 'gbk' ? 'GBK' : options.encoding]
+  const bytes = await runExtract(
+    options.ffmpegPath,
+    options.sourceUrl,
+    options.streamIndex,
+    explicit,
+    timeoutMs
+  )
+  const text = decodeSubtitle(bytes, options.encoding)
+  if (explicit.length > 0 || !text.includes('\uFFFD')) return { text, format: 'srt' }
+  for (const label of ['GB18030', 'BIG5']) {
+    try {
+      const retry = await runExtract(
+        options.ffmpegPath,
+        options.sourceUrl,
+        options.streamIndex,
+        ['-sub_charenc', label],
+        timeoutMs
+      )
+      const candidate = new TextDecoder(label).decode(retry)
+      if (!candidate.includes('\uFFFD')) return { text: candidate, format: 'srt' }
+    } catch {
+      // 该编码重试失败：继续下一个候选
+    }
+  }
+  return { text, format: 'srt' }
 }

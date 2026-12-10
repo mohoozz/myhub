@@ -79,6 +79,25 @@ describe('PlaybackStateMachine', () => {
     expect(result.actions).toContain('resume-play')
   })
 
+  it('暂停中拖进度：seeked 后回到 paused，菊花不常驻', () => {
+    const machine = started()
+    machine.report('playing', { currentTime: 10 }, 1000)
+    machine.report('pause', { currentTime: 10 }, 1100)
+    expect(machine.snapshot().phase).toBe('paused')
+    machine.beginSeek(60, 20, 1200)
+    expect(machine.snapshot().phase).toBe('buffering')
+    const afterSeeked = machine.report('seeked', { currentTime: 60 }, 1400)
+    expect(afterSeeked.phase).toBe('paused')
+    expect(afterSeeked.seekTarget).toBeNull()
+  })
+
+  it('缓冲中用户主动暂停 → paused（不残留菊花）', () => {
+    const machine = started()
+    machine.report('playing', { currentTime: 10 }, 1000)
+    machine.report('buffering', { currentTime: 10 }, 1100)
+    expect(machine.report('pause', { currentTime: 10 }, 1200).phase).toBe('paused')
+  })
+
   it('error 快照带错误信息', () => {
     const machine = started()
     const state = machine.setError('解码失败', 'stderr tail')

@@ -5,6 +5,7 @@ import { APP_NAME } from '@shared/constants'
 import { settings } from '../settings/store'
 import { logger } from '../utils/logger'
 import { broadcast } from '../ipc/events'
+import { isQuitting } from '../app/quit-state'
 import { buildApplicationMenu } from './menu'
 import { closeLoadingWindow } from './loading-window'
 import { closePlayerOverlay } from './player-overlay'
@@ -179,6 +180,7 @@ export function createMainWindow(): BrowserWindow {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      webSecurity: true,
       spellcheck: false
     }
   })
@@ -193,13 +195,23 @@ export function createMainWindow(): BrowserWindow {
   win.on('move', () => schedulePersist(win))
   win.on('maximize', () => schedulePersist(win))
   win.on('unmaximize', () => schedulePersist(win))
-  win.on('close', () => {
+  win.on('close', (event) => {
+    // 关闭到托盘（PC-601）：真正退出（托盘「退出」/ 应用退出）时放行
+    if (settings.get('window.closeToTray') && !isQuitting()) {
+      event.preventDefault()
+      win.hide()
+      logger.info('app', '窗口已隐藏到系统托盘')
+      return
+    }
     if (boundsTimer) {
       clearTimeout(boundsTimer)
       boundsTimer = null
     }
     persistBounds(win)
   })
+
+  win.on('enter-full-screen', () => broadcast('evt:player-fullscreen', { fullscreen: true }))
+  win.on('leave-full-screen', () => broadcast('evt:player-fullscreen', { fullscreen: false }))
 
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
@@ -228,6 +240,32 @@ export function createMainWindow(): BrowserWindow {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+
+  // 渲染层只允许停留在自身页面；外链一律交给系统浏览器（安全基线 §13.2）
+  win.webContents.on('will-navigate', (event, url) => {
+    const current = win.webContents.getURL()
+    if (url !== current) {
+      try {
+        const from = new URL(current)
+        const to = new URL(url)
+        // 同源导航（dev server / 同一 file 页面）放行，其余拦截
+        const sameOrigin =
+          from.origin === 'null'
+            ? from.protocol === to.protocol && from.pathname === to.pathname
+            : from.origin === to.origin
+        if (!sameOrigin) throw new Error('cross-origin')
+      } catch {
+        event.preventDefault()
+        if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+      }
+    }
+  })
+
+  // 主窗不需要任何网页权限（摄像头 / 麦克风 / 地理位置 / 通知等一律拒绝）
+  win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false)
+  )
+  win.webContents.session.setPermissionCheckHandler(() => false)
 
   const rendererUrl = process.env['ELECTRON_RENDERER_URL']
   if (!app.isPackaged && rendererUrl) {

@@ -6,7 +6,6 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import type {
@@ -20,12 +19,13 @@ import type { PlayerProgress, PlayerReport } from '@shared/player'
 import type { NovelProgressReport } from '@shared/novel'
 import type { ComicProgressReport } from '@shared/comic'
 import type { BrowserLayout } from '@shared/browser'
-import type { AppStorageUsage, LicenseFile, UpdateCheckResult } from '@shared/ipc'
+import type { AppStorageUsage, CachePartition, LicenseFile } from '@shared/ipc'
 import { SUPPORTED_CONNECTION_TYPES } from '@shared/constants'
 import { isSettingsKey } from '@shared/settings'
 import { logger } from '../utils/logger'
 import { settings } from '../settings/store'
 import { getAppPaths, getDownloadsDir } from '../app/paths'
+import { takeOpenFiles } from '../app/open-files'
 import { appLock } from '../security/app-lock'
 import { connections } from '../services/connection-service'
 import { directories } from '../services/directory-service'
@@ -45,6 +45,8 @@ import { broadcast } from './events'
 import { players } from '../player/player-service'
 import { enterFloatMode, exitFloatMode } from '../window/main-window'
 import { setOverlayInteractive } from '../window/player-overlay'
+import { downloads } from '../services/download-service'
+import { updates } from '../services/update-service'
 
 interface ExportSnapshot {
   app: 'MyHub'
@@ -133,13 +135,6 @@ function timestamp(): string {
   return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
 }
 
-interface UpdaterLike {
-  autoUpdater: {
-    autoDownload: boolean
-    checkForUpdates(): Promise<{ updateInfo?: { version?: string } } | null>
-  }
-}
-
 export function createHandlers(getWindow: () => BrowserWindow | null) {
   const paths = getAppPaths()
 
@@ -226,12 +221,17 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
 
     'app:cacheUsage': () => cache.usage(),
 
-    'app:clearCache': ({
-      partition
-    }: {
-      partition: 'dirListings' | 'thumbnails' | 'comics' | 'novels' | 'all'
-    }) => {
-      const allowed = ['dirListings', 'thumbnails', 'comics', 'novels', 'all']
+    'app:clearCache': ({ partition }: { partition: CachePartition }) => {
+      const allowed: CachePartition[] = [
+        'mediaSegments',
+        'mediaRemux',
+        'comicPages',
+        'thumbnails',
+        'novelChapters',
+        'novelIndexes',
+        'directoryListings',
+        'all'
+      ]
       if (!allowed.includes(partition)) {
         throw new Error('未知缓存分区')
       }
@@ -296,41 +296,36 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
       if (message) throw new Error(message)
     },
 
-    'app:checkUpdates': async (): Promise<UpdateCheckResult> => {
-      const currentVersion = app.getVersion()
-      try {
-        // 可选依赖：未安装 electron-updater 时保持「手动下载」路径，不阻塞关于页
-        const nodeRequire = createRequire(join(app.getAppPath(), 'package.json'))
-        const updater = nodeRequire('electron-updater') as UpdaterLike
-        updater.autoUpdater.autoDownload = false
-        const result = await updater.autoUpdater.checkForUpdates()
-        const latestVersion = result?.updateInfo?.version
-        if (latestVersion && latestVersion !== currentVersion) {
-          return {
-            status: 'available',
-            currentVersion,
-            latestVersion,
-            message: `发现新版本 ${latestVersion}`
-          }
-        }
-        return {
-          status: 'latest',
-          currentVersion,
-          ...(latestVersion ? { latestVersion } : {}),
-          message: '当前已是最新版本'
-        }
-      } catch (error) {
-        logger.warn(
-          'update',
-          `检查更新不可用：${error instanceof Error ? error.message : String(error)}`
-        )
-        return {
-          status: 'unsupported',
-          currentVersion,
-          message: '当前构建未配置更新源，请手动下载新版本'
-        }
-      }
+    'app:checkUpdates': () => updates.check(),
+
+    'app:downloadUpdate': () => updates.download(),
+
+    'app:installUpdate': () => {
+      updates.install()
     },
+
+    'app:takeOpenFiles': () => takeOpenFiles(),
+
+    'downloads:list': () => downloads.list(),
+
+    'downloads:add': ({ connId, paths }: { connId: string; paths: string[] }) =>
+      downloads.add(requireString(connId, 'connId'), requireStringArray(paths, 'paths')),
+
+    'downloads:pause': ({ id }: { id: string }) => downloads.pause(requireString(id, 'id')),
+
+    'downloads:resume': ({ id }: { id: string }) => downloads.resume(requireString(id, 'id')),
+
+    'downloads:cancel': ({ id }: { id: string }) => downloads.cancel(requireString(id, 'id')),
+
+    'downloads:retry': ({ id }: { id: string }) => downloads.retry(requireString(id, 'id')),
+
+    'downloads:remove': ({ id }: { id: string }) => downloads.remove(requireString(id, 'id')),
+
+    'downloads:clearFinished': () => downloads.clearFinished(),
+
+    'downloads:reveal': ({ id }: { id: string }) => downloads.reveal(requireString(id, 'id')),
+
+    'downloads:open': ({ id }: { id: string }) => downloads.open(requireString(id, 'id')),
 
     'logs:tail': ({ limit }: { limit?: number } = {}) => {
       const safeLimit = Math.min(Math.max(Number(limit) || 400, 1), 5000)
@@ -788,20 +783,23 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
       path,
       mediaType,
       size,
-      isDir
+      isDir,
+      modTime
     }: {
       connId: string
       path: string
       mediaType: MediaType
       size: number
       isDir: boolean
+      modTime?: number
     }) =>
       favorites.toggle(
         requireString(connId, 'connId'),
         requireString(path, 'path'),
         mediaType,
         Number(size) || 0,
-        isDir === true
+        isDir === true,
+        Number(modTime) || 0
       ),
 
     'favorites:remove': ({ id }: { id: string }) => favorites.remove(requireString(id, 'id')),

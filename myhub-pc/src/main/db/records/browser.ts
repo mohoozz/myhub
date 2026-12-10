@@ -26,7 +26,13 @@ interface ShortcutRow {
 }
 
 function toBookmark(row: BookmarkRow): BrowserBookmark {
-  return { id: row.id, title: row.title, url: row.url, favicon: row.favicon, createdAt: row.createdAt }
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    favicon: row.favicon,
+    createdAt: row.createdAt
+  }
 }
 
 function toShortcut(row: ShortcutRow): BrowserShortcut {
@@ -68,22 +74,13 @@ export function upsertBookmark(
     favicon: input.favicon ?? null,
     createdAt: Date.now()
   }
-  db.prepare('INSERT INTO bookmark (id, title, url, favicon, createdAt) VALUES (?, ?, ?, ?, ?)').run(
-    record.id,
-    record.title,
-    record.url,
-    record.favicon,
-    record.createdAt
-  )
+  db.prepare(
+    'INSERT INTO bookmark (id, title, url, favicon, createdAt) VALUES (?, ?, ?, ?, ?)'
+  ).run(record.id, record.title, record.url, record.favicon, record.createdAt)
   return record
 }
 
-export function updateBookmark(
-  db: SqlDatabase,
-  id: string,
-  title: string,
-  url: string
-): number {
+export function updateBookmark(db: SqlDatabase, id: string, title: string, url: string): number {
   return db.prepare('UPDATE bookmark SET title = ?, url = ? WHERE id = ?').run(title, url, id)
     .changes
 }
@@ -174,7 +171,10 @@ export function insertShortcut(
     title: input.title,
     url: input.url,
     sortOrder:
-      input.sortOrder ?? (db.prepare('SELECT COALESCE(MAX(sortOrder), -1) AS max FROM browserShortcut').get<{ max: number }>()?.max ?? -1) + 1
+      input.sortOrder ??
+      (db
+        .prepare('SELECT COALESCE(MAX(sortOrder), -1) AS max FROM browserShortcut')
+        .get<{ max: number }>()?.max ?? -1) + 1
   }
   db.prepare('INSERT INTO browserShortcut (id, title, url, sortOrder) VALUES (?, ?, ?, ?)').run(
     record.id,

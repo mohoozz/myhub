@@ -6,6 +6,9 @@ import type { TextEncoding } from './types'
 
 export type NovelFormat = 'txt' | 'epub'
 
+/** 索引结构版本：v2 起超长章节按 `TEXT_CHUNK_BYTES` 切块（§14.11） */
+export const NOVEL_INDEX_VERSION = 2
+
 /** 章节索引项：txt 记录全局字节区间，epub 记录 spine 资源路径 */
 export interface NovelChapter {
   index: number
@@ -96,6 +99,11 @@ export interface NovelImageResult {
 
 /** 索引缓存结构（存 novelIndex.chaptersJSON，ruleID 一并入库） */
 export interface NovelIndexPayload {
+  /**
+   * 索引结构版本（§14.11）：v2 起超长章节按 `TEXT_CHUNK_BYTES` 切块，
+   * 旧版本索引在读取时判定失效并重建。
+   */
+  v?: number
   ruleID: string
   chapters: NovelChapter[]
   encoding: TextEncoding

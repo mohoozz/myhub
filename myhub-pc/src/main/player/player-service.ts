@@ -18,11 +18,12 @@ import type {
   PlayerSession,
   PlayerState,
   PlayerSubtitleTrack,
-  PlayerTier
+  PlayerTier,
+  SubtitleReadResult
 } from '@shared/player'
 import { languageLabel, mimeOfContainer } from '@shared/player'
 import type { FileEntry, StatResult } from '@shared/types'
-import { mediaTypeOf } from '@shared/constants'
+import { mediaTypeOf, SEGMENT_SIZE } from '@shared/constants'
 import type { TierPreference } from '@shared/settings'
 import { sortEntries, sortPreferenceKey } from '@shared/sort'
 import { settings } from '../settings/store'
@@ -39,7 +40,8 @@ import { clearBinaryCache, hasBinary, missingBinaryMessage, resolveBinary } from
 import { chooseTier, canUseTierB, containerOf } from './engine-router'
 import { probes as probeService } from './probe-service'
 import { CachedRangeReader } from './cached-range-reader'
-import { SegmentCache } from './segment-cache'
+import { SegmentCache, cacheKeyOf } from './segment-cache'
+import { mediaIndex } from '../cache/media-index'
 import { LoopbackProxy, type ProxySession, type RemuxStream } from './loopback-proxy'
 import { startRemux, type RemuxProcess } from './remux'
 import { MpvBridge } from './mpv'
@@ -51,7 +53,7 @@ import {
   matchExternalSubtitles,
   parseSubtitle,
   subtitleLanguageOf,
-  type SubtitleCue
+  assFontNames
 } from './subtitles'
 import { subtitleFonts } from './font-registry'
 import {
@@ -114,7 +116,7 @@ class PlayerService {
       )
   })
   private readonly probes = probeService
-  private readonly subtitleCache = new Map<string, SubtitleCue[]>()
+  private readonly subtitleCache = new Map<string, SubtitleReadResult>()
   private current: SessionContext | null = null
   private getWindow: () => BrowserWindow | null = () => null
   private ticker: NodeJS.Timeout | null = null
@@ -176,6 +178,31 @@ class PlayerService {
       if (codec === 'wav') return 'audio/wav'
     }
     return mimeOfContainer(ext || containerOf(probe))
+  }
+
+  /**
+   * `player.preloadSeconds` → 前向预读分片数（0 = 关闭预取）。
+   * 码率优先取容器级，其次音视频流之和，最后按文件大小 / 时长估算；
+   * 全都未知时返回 null，沿用 reader 默认窗口。
+   */
+  private prefetchSegmentsOf(probe: MediaProbe, size: number): number | null {
+    const seconds = settings.get('player.preloadSeconds')
+    if (!(seconds > 0)) return 0
+    const streamBits = [...probe.video, ...probe.audio].reduce(
+      (sum, stream) => sum + (stream.bitrate ?? 0),
+      0
+    )
+    const bitsPerSecond =
+      probe.bitrate && probe.bitrate > 0
+        ? probe.bitrate
+        : streamBits > 0
+          ? streamBits
+          : probe.duration > 0 && size > 0
+            ? (size * 8) / probe.duration
+            : 0
+    if (!(bitsPerSecond > 0)) return null
+    const bytes = (seconds * bitsPerSecond) / 8
+    return Math.max(1, Math.min(32, Math.ceil(bytes / SEGMENT_SIZE)))
   }
 
   private buildAudioTracks(probe: MediaProbe): PlayerAudioTrack[] {
@@ -316,11 +343,50 @@ class PlayerService {
     const path = normalizeVirtualPath(request.path)
     const connection = connections.requireEnabled(connId)
     const adapter = connections.factory.get(connection)
-    const info = await adapter.stat(path)
+
+    // 离线兜底（PC-605）：stat 失败时若媒体分片完整，直接用缓存元信息打开
+    let info: StatResult
+    let offline = false
+    try {
+      info = await adapter.stat(path)
+    } catch (error) {
+      const cached = mediaIndex.recall(connId, path)
+      if (!cached || !mediaIndex.complete(cached)) {
+        throw new Error('离线且未缓存：该媒体此前未完整缓存，需联网后再打开')
+      }
+      offline = true
+      info = {
+        name: cached.name,
+        path,
+        isDir: false,
+        size: cached.size,
+        modTime: cached.modTime,
+        ext: cached.ext,
+        mediaType: cached.mediaType,
+        fingerprint: cached.fingerprint
+      }
+      logger.warn(
+        'player',
+        `离线打开已缓存媒体 ${path}：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
     if (info.isDir) throw new Error('不能播放文件夹')
     const mediaType =
       info.mediaType === 'audio' ? 'audio' : info.mediaType === 'video' ? 'video' : null
     if (!mediaType) throw new Error('该文件不是视频或音频')
+    if (!offline) {
+      mediaIndex.remember({
+        connId,
+        path,
+        name: info.name,
+        size: info.size,
+        modTime: info.modTime,
+        fingerprint: info.fingerprint,
+        ext: info.ext,
+        mediaType,
+        key: cacheKeyOf(connId, path, info.fingerprint)
+      })
+    }
 
     // 进入播放页后整窗为黑：同步原生窗口按钮区配色（失败路径也停在黑色错误页上）
     this.applyTitleBarChrome(true)
@@ -370,6 +436,9 @@ class PlayerService {
     })
     proxySession.contentType =
       mediaType === 'audio' ? this.audioMime(probe, info.ext) : mimeOfContainer(containerOf(probe))
+    // 预读窗口按设置（秒）× 码率换算成分片数；未知码率沿用 reader 默认值
+    const prefetchSegments = this.prefetchSegmentsOf(probe, info.size)
+    if (prefetchSegments !== null) reader.setPrefetchCount(prefetchSegments)
 
     const caps = {
       ffmpeg: hasBinary('ffmpeg'),
@@ -398,7 +467,7 @@ class PlayerService {
       throw new Error(missingBinaryMessage('mpv'))
     }
 
-    const entries = await this.listEntries(connId, parentPath(path))
+    const entries = offline ? [] : await this.listEntries(connId, parentPath(path))
     const audioTracks = this.buildAudioTracks(probe)
     const audioTrack = Math.min(
       Math.max(0, request.audioTrack ?? 0),
@@ -415,7 +484,8 @@ class PlayerService {
     const title = titleParts.length > 0 ? titleParts.join(' - ') : baseName
     const subtitleTracks = this.buildSubtitleTracks(probe, entries, info.name)
     const next = this.nextItemOf(connId, path, mediaType, entries)
-    const coverUrl = mediaType === 'audio' ? await this.coverOf(connId, info, entries) : undefined
+    const coverUrl =
+      mediaType === 'audio' && !offline ? await this.coverOf(connId, info, entries) : undefined
 
     const engine: PlayerEngineKind = tier === 'A' ? 'html5' : tier === 'B' ? 'remux' : 'mpv'
 
@@ -764,15 +834,45 @@ class PlayerService {
   }
 
   /**
+   * 休眠唤醒 / 窗口聚焦必探活（PC-709）：有活动会话时用 `net.connect` 真实探测，
+   * 僵尸监听即重建并换端口，reader 与分片缓存保持复用。
+   */
+  async revalidateProxy(): Promise<void> {
+    if (!this.current) return
+    try {
+      await this.retrySource()
+    } catch (error) {
+      logger.warn(
+        'player',
+        `回环代理探活失败：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+
+  /**
    * 代理自愈：系统休眠/挂起后回环监听可能失效，探活失败即重建并换端口。
    * 返回更新后的会话（URL 变化；无变化返回 null，交给降级流程）。
    */
   async retrySource(): Promise<PlayerSession | null> {
     const context = this.current
-    if (!context || context.session.engine === 'mpv') return null
+    if (!context) return null
     await this.proxy.ensureAlive()
     const resumeAt = Math.max(0, this.lastReportedTime || context.session.startAt)
     const freshProbeUrl = this.proxy.streamUrl(context.proxySession)
+    if (context.session.engine === 'mpv') {
+      // Tier C 的源地址是 mpv 的启动参数，不能热替换；端口没变就不动，
+      // 避免窗口每次聚焦都把播放重新起一遍（§14.20 休眠唤醒恢复）。
+      if (context.probeUrl === freshProbeUrl) return null
+      logger.warn('player', `回环代理已重建，重启 Tier C(mpv) 并从 ${Math.round(resumeAt)}s 继续`)
+      return await this.open({
+        connId: context.session.connId,
+        path: context.session.path,
+        startAt: resumeAt,
+        audioTrack: context.session.audioTrack,
+        audioOnly: context.session.audioOnly,
+        forceTier: 'C'
+      })
+    }
     let changed = false
     if (context.session.tier === 'A' && context.session.sourceUrl !== freshProbeUrl) {
       context.session.sourceUrl = freshProbeUrl
@@ -884,8 +984,8 @@ class PlayerService {
     return track
   }
 
-  /** 读取字幕 → cue 列表（外挂 / 内嵌统一出口） */
-  async readSubtitle(trackId: string): Promise<SubtitleCue[]> {
+  /** 读取字幕 → cue 列表 + 声明的字体族（外挂 / 内嵌统一出口） */
+  async readSubtitle(trackId: string): Promise<SubtitleReadResult> {
     const context = this.current
     if (!context) throw new Error('当前没有播放会话')
     const cached = this.subtitleCache.get(trackId)
@@ -909,8 +1009,12 @@ class PlayerService {
       text = result.text
     }
     const cues = parseSubtitle(text, track.format)
-    this.subtitleCache.set(trackId, cues)
-    return cues
+    const result: SubtitleReadResult = {
+      cues,
+      fonts: track.format === 'ass' || track.format === 'ssa' ? assFontNames(text) : []
+    }
+    this.subtitleCache.set(trackId, result)
+    return result
   }
 
   private async collectTrackFile(context: SessionContext, path: string): Promise<Buffer> {
@@ -975,7 +1079,10 @@ class PlayerService {
       isDefault: true,
       ...(subtitleLanguageOf(name) ? { language: subtitleLanguageOf(name) } : {})
     }
-    this.subtitleCache.set(track.id, cues)
+    this.subtitleCache.set(track.id, {
+      cues,
+      fonts: format === 'ass' || format === 'ssa' ? assFontNames(text) : []
+    })
     context.session.subtitleTracks.push(track)
     broadcast('evt:player-session', context.session)
     return track
@@ -1028,6 +1135,7 @@ class PlayerService {
   }
 
   async clearCache(): Promise<number> {
+    mediaIndex.reset()
     const cache = await this.createCache()
     return cache.clear()
   }

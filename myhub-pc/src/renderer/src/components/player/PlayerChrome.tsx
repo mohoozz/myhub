@@ -114,6 +114,7 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
   const isMpv = session?.engine === 'mpv'
   const playing = status?.phase === 'playing'
   const buffering = status?.phase === 'buffering' || status?.phase === 'starting'
+  const ended = status?.phase === 'ended' || status?.ended === true
 
   useEffect(() => {
     setMenu(null)
@@ -222,6 +223,12 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
         ) : null}
       </div>
 
+      {session.mediaType === 'audio' && session.coverUrl ? (
+        <div className="p-audio-art" aria-hidden="true">
+          <img src={session.coverUrl} alt="" draggable={false} />
+        </div>
+      ) : null}
+
       {locked && lockHint ? (
         <button
           type="button"
@@ -236,7 +243,7 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
         </button>
       ) : null}
 
-      <CenterArea buffering={buffering} playing={playing} busy={busy} isMpv={isMpv} />
+      <CenterArea buffering={buffering} playing={playing} busy={busy} isMpv={isMpv} ended={ended} />
 
       {feedback ? (
         <div className="center-cap" key={feedback.key}>
@@ -328,7 +335,7 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
           />
           <PButton
             icon={playing ? 'pause' : 'play'}
-            label={playing ? '暂停' : '播放'}
+            label={ended ? '重播' : playing ? '暂停' : '播放'}
             big
             onClick={() => usePlayer.getState().togglePlay()}
           />
@@ -504,12 +511,14 @@ function CenterArea({
   buffering,
   playing,
   busy,
-  isMpv
+  isMpv,
+  ended
 }: {
   buffering: boolean
   playing: boolean
   busy: boolean
   isMpv: boolean
+  ended: boolean
 }): JSX.Element | null {
   if (buffering || busy) {
     return (
@@ -528,7 +537,8 @@ function CenterArea({
     <button
       type="button"
       className="center-play"
-      aria-label="播放"
+      aria-label={ended ? '重播' : '播放'}
+      title={ended ? '重播' : '播放'}
       onClick={(event) => {
         event.stopPropagation()
         usePlayer.getState().togglePlay()

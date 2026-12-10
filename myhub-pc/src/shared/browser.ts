@@ -138,9 +138,7 @@ export function searchUrl(
 ): string {
   const encoded = encodeURIComponent(query)
   if (engine === 'custom') {
-    const template = customTemplate.includes('{query}')
-      ? customTemplate
-      : SEARCH_TEMPLATES.bing
+    const template = customTemplate.includes('{query}') ? customTemplate : SEARCH_TEMPLATES.bing
     return template.replace(/\{query\}/g, encoded)
   }
   return (SEARCH_TEMPLATES[engine] ?? SEARCH_TEMPLATES.bing).replace('{query}', encoded)
@@ -203,7 +201,10 @@ export function urlParts(url: string): UrlParts {
     const domain = domainOf(parsed.hostname)
     return {
       host: parsed.host,
-      path: `${parsed.pathname}${parsed.search}${parsed.hash}` === '/' ? '' : `${parsed.pathname}${parsed.search}${parsed.hash}`,
+      path:
+        `${parsed.pathname}${parsed.search}${parsed.hash}` === '/'
+          ? ''
+          : `${parsed.pathname}${parsed.search}${parsed.hash}`,
       secure,
       isStart: false,
       domain

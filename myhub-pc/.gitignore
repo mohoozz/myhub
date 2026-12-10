@@ -4,6 +4,7 @@ dist/
 release/
 coverage/
 resources/bin/
+resources/licenses/
 *.log
 .DS_Store
 .env

@@ -15,11 +15,48 @@ asar: true
 asarUnpack:
   - '**/node_modules/better-sqlite3/**'
 
+# 自动更新（PC-601）：electron-updater 读取 app-update.yml。
+# 发布时把 url 换成你自己的静态目录（需同时放置 latest.yml / *.exe / *.dmg / *.blockmap），
+# 未配置或不可达时主进程会优雅降级为「手动下载」提示，不影响启动。
+publish:
+  provider: generic
+  url: https://updates.myhub.app/desktop
+
 extraResources:
   - from: resources
     to: resources
     filter:
       - '**/*'
+
+# 可选文件关联（PC-607）：安装后系统「打开方式」可直接用 MyHub 播放 / 阅读
+fileAssociations:
+  - ext:
+      - mp4
+      - mkv
+      - webm
+      - avi
+      - mov
+      - m4v
+      - ts
+      - m2ts
+      - flv
+      - wmv
+    name: MyHub 视频
+    description: 使用 MyHub 播放视频
+    role: Viewer
+  - ext:
+      - cbz
+      - cbr
+      - epub
+    name: MyHub 漫画
+    description: 使用 MyHub 阅读漫画
+    role: Viewer
+  - ext:
+      - txt
+      - md
+    name: MyHub 文本
+    description: 使用 MyHub 阅读文本
+    role: Viewer
 
 win:
   target:
@@ -27,7 +64,13 @@ win:
       arch:
         - x64
   artifactName: MyHub-${version}-${arch}-setup.${ext}
-  fileAssociations: []
+  # 代码签名：配置 CSC_LINK + CSC_KEY_PASSWORD（EV/OV 证书 pfx）后 electron-builder 自动签名，
+  # 并用 RFC3161 时间戳降低 SmartScreen 告警；未配置时构建产物不签名。
+  # electron-builder 26 起这些签名参数收敛到 signtoolOptions 下，放到 win 顶层会配置校验失败。
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+    rfc3161TimeStampServer: http://timestamp.digicert.com
 
 nsis:
   oneClick: false
@@ -47,6 +90,16 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # 公证：electron-builder 25 默认走 notarytool，需要
+  # APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID（CI 里以环境变量提供），
+  # 完成后自动 stapler 装订票据；证书用 Developer ID Application。
+  notarize: true
+  # ffmpeg / mpv 为独立可执行文件，需在打包时逐一签名（目录按实际架构准备后启用）
+  # binaries:
+  #   - resources/bin/darwin-x64/ffmpeg
+  #   - resources/bin/darwin-x64/mpv
+  #   - resources/bin/darwin-arm64/ffmpeg
+  #   - resources/bin/darwin-arm64/mpv
 
 dmg:
   artifactName: MyHub-${version}-${arch}.${ext}

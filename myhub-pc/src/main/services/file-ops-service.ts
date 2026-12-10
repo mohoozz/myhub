@@ -6,7 +6,13 @@ import { dialog, shell, type BrowserWindow } from 'electron'
 import type { DeleteResult, FileOpReceipt, TrashEntry } from '@shared/types'
 import { mediaTypeOf } from '@shared/constants'
 import { database } from '../db/database'
-import { deleteProgressPath, renameProgressPath } from '../db/records/progress'
+import {
+  deleteProgressPath,
+  renameProgressPath,
+  snapshotProgressPath,
+  restoreProgressSnapshots
+} from '../db/records/progress'
+import { insertFavoriteIfAbsent, listFavorites } from '../db/records/favorites'
 import { getDownloadsDir } from '../app/paths'
 import { StorageError, describeFailure, storageErrorShape } from '../storage/errors'
 import { fileNameOf, joinPath, normalizeVirtualPath, parentPath } from '../storage/path'
@@ -20,8 +26,31 @@ import { connections } from './connection-service'
 import { directories } from './directory-service'
 import { favorites } from './favorite-service'
 import { trash } from './trash-service'
+import {
+  stashSnapshot,
+  takeSnapshot,
+  dropSnapshot,
+  clearSnapshots,
+  type DeletedSnapshot
+} from './undo-journal'
 
 const INVALID_NAME = /[/\\:*?"<>|\0]/
+
+/** 删除前快照：收藏（含子路径）+ 阅读进度（含子路径），用于撤销按原 id 回插 */
+function buildSnapshot(connId: string, path: string): DeletedSnapshot {
+  try {
+    const favoritesOfPath = listFavorites(database.connection).filter(
+      (item) => item.filePath === path || item.filePath.startsWith(`${path}/`)
+    )
+    return {
+      favorites: favoritesOfPath,
+      progress: snapshotProgressPath(database.connection, connId, path)
+    }
+  } catch {
+    // 数据库不可用时只做文件删除，不影响主流程
+    return { favorites: [], progress: [] }
+  }
+}
 
 /** 失败时补齐具体原因与重试建议（占用/网络），业务错误原样保留 */
 function present(error: unknown): StorageError {
@@ -401,11 +430,25 @@ class FileOpsService {
   }
 
   async remove(connId: string, paths: string[], permanent = false): Promise<DeleteResult> {
+    // §14.25：删除前留快照（收藏 + 阅读进度，含原 id），撤销时按原 id 回插
+    const snapshots = new Map<string, DeletedSnapshot>()
+    if (!permanent) {
+      for (const rawPath of paths) {
+        const path = normalizeVirtualPath(rawPath)
+        snapshots.set(path, buildSnapshot(connId, path))
+      }
+    }
     const result = permanent
       ? await trash.permanentRemove(connId, paths)
       : await trash.remove(connId, paths)
     let progressRemoved = 0
     for (const item of result.trashed) {
+      if (!permanent && item.id) {
+        const snapshot = snapshots.get(item.originalPath)
+        if (snapshot && (snapshot.favorites.length > 0 || snapshot.progress.length > 0)) {
+          stashSnapshot(connId, item.id, snapshot)
+        }
+      }
       favorites.removePath(connId, item.originalPath)
       // 删除（含移入回收站）即同步阅读记录：重新出现的文件不会有旧进度
       progressRemoved += deleteProgressPath(database.connection, connId, item.originalPath)
@@ -426,24 +469,59 @@ class FileOpsService {
     ids: string[]
   ): Promise<{ restored: number; failed: Array<{ id: string; message: string }> }> {
     const result = await trash.restore(connId, ids)
+    // §14.25：文件落回原位（或重名序号路径）后，按原 id 回插收藏与阅读进度；
+    // 冲突（同 id / 同路径已有新记录）直接丢弃，不覆盖现有数据。
+    let progressRestored = 0
+    let favoritesRestored = 0
+    for (const item of result.items) {
+      const snapshot = takeSnapshot(connId, item.id)
+      if (!snapshot) continue
+      const remap = (filePath: string): string =>
+        filePath.startsWith(item.originalPath)
+          ? `${item.restoredPath}${filePath.slice(item.originalPath.length)}`
+          : filePath
+      if (snapshot.favorites.length > 0) {
+        for (const favorite of snapshot.favorites) {
+          const nextPath = remap(favorite.filePath)
+          if (
+            insertFavoriteIfAbsent(database.connection, {
+              ...favorite,
+              filePath: nextPath,
+              name: favorite.isDir ? fileNameOf(nextPath) : favorite.name
+            })
+          ) {
+            favoritesRestored += 1
+          }
+        }
+      }
+      progressRestored += restoreProgressSnapshots(
+        database.connection,
+        snapshot.progress.map((row) => ({ ...row, filePath: remap(row.filePath) }))
+      )
+    }
+    if (progressRestored > 0) broadcast('evt:progress-changed', { connId })
+    if (favoritesRestored > 0) favorites.refresh()
     this.refresh(connId, '/')
     return result
   }
 
   async purgeTrash(connId: string, ids: string[]): Promise<{ count: number }> {
     const result = await trash.purge(connId, ids)
+    for (const id of ids) dropSnapshot(connId, id.replace(/[/\\]/g, ''))
     this.refresh(connId, '/')
     return result
   }
 
   async emptyTrash(connId: string): Promise<{ count: number }> {
     const result = await trash.empty(connId)
+    clearSnapshots(connId)
     this.refresh(connId, '/')
     return result
   }
 
   async autoCleanTrash(connId: string): Promise<{ count: number }> {
     const result = await trash.autoClean(connId)
+    clearSnapshots(connId)
     if (result.count > 0) this.refresh(connId, '/')
     return result
   }

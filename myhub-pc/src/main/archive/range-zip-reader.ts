@@ -5,7 +5,7 @@
  * 支持 ZIP64、stored(0) / deflate(8)；`fflate` 未引入，deflate 用 `node:zlib inflateRawSync`。
  */
 import { inflateRawSync } from 'node:zlib'
-import type { StorageAdapter } from '../storage/types'
+import type { RangePurpose, StorageAdapter } from '../storage/types'
 
 export interface ZipEntry {
   name: string
@@ -22,7 +22,9 @@ export class RangeZipReader {
   constructor(
     private readonly adapter: StorageAdapter,
     private readonly path: string,
-    readonly size: number
+    readonly size: number,
+    /** 连接池归属：漫画/小说解压默认走封面池，避免与播放分片抢连接 */
+    private readonly purpose: RangePurpose = 'cover'
   ) {
     this.initPromise = this.init()
   }
@@ -35,7 +37,11 @@ export class RangeZipReader {
     const from = Math.max(0, Math.min(this.size - 1, Math.floor(start)))
     const to = Math.max(from, Math.min(this.size - 1, Math.floor(end)))
     const chunks: Buffer[] = []
-    for await (const chunk of this.adapter.readRange(this.path, { start: from, end: to })) {
+    for await (const chunk of this.adapter.readRange(this.path, {
+      start: from,
+      end: to,
+      purpose: this.purpose
+    })) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
     }
     return Buffer.concat(chunks)

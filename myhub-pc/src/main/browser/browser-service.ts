@@ -506,6 +506,7 @@ export class BrowserService {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        webSecurity: true,
         spellcheck: false,
         autoplayPolicy: 'user-gesture-required',
         session: ses
@@ -1340,7 +1341,7 @@ export class BrowserService {
         if (kind === 'cache' || kind === 'all') await ses.clearCache()
         if (kind === 'cookies' || kind === 'all') {
           await ses.clearStorageData({
-            storages: ['cookies', 'localstorage', 'indexdb', 'websql', 'serviceworkers']
+            storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage']
           })
         }
       } catch (error) {

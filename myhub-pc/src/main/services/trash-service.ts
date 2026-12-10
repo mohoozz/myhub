@@ -208,10 +208,17 @@ class TrashService {
   async restore(
     connId: string,
     ids: string[]
-  ): Promise<{ restored: number; failed: Array<{ id: string; message: string }> }> {
+  ): Promise<{
+    restored: number
+    failed: Array<{ id: string; message: string }>
+    /** 还原落点：撤销日志据此回插收藏/进度（§14.25） */
+    items: Array<{ id: string; originalPath: string; restoredPath: string; isDir: boolean }>
+  }> {
     const adapter = adapterOf(connId)
     let restored = 0
     const failed: Array<{ id: string; message: string }> = []
+    const items: Array<{ id: string; originalPath: string; restoredPath: string; isDir: boolean }> =
+      []
 
     for (const rawId of ids) {
       const id = rawId.replace(/[/\\]/g, '')
@@ -233,13 +240,19 @@ class TrashService {
           if (!(await alreadyMoved(adapter, storedPath, dest))) throw error
         }
         await adapter.remove(metaPath).catch(() => undefined)
+        items.push({
+          id,
+          originalPath: meta.originalPath,
+          restoredPath: dest,
+          isDir: meta.isDir
+        })
         restored += 1
       } catch (error) {
         failed.push({ id, message: describeFailure(error) })
       }
     }
     if (restored > 0) logger.info('storage', `从回收站还原 ${restored} 项（${connId}）`)
-    return { restored, failed }
+    return { restored, failed, items }
   }
 
   async purge(connId: string, ids: string[]): Promise<{ count: number }> {

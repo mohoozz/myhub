@@ -9,7 +9,7 @@
 
 ## 环境要求
 
-- Node.js **≥ 20**（推荐 22 LTS）
+- Node.js **≥ 22.12**（Vite 8 / Vitest 5 要求；推荐 24 LTS）
 - npm ≥ 10
 - Windows：无额外工具；macOS：安装 Xcode Command Line Tools（打包 dmg 需要）
 
@@ -106,7 +106,7 @@ npm run licenses
 ```
 
 - 禁止 `--enable-gpl` / `--enable-nonfree`，因此**不做视频转码**（视频仅 `-c:v copy`）。
-- 禁止 UnRAR / `node-unrar-js`，压缩包解压统一走 libarchive WASM。
+- 禁止 UnRAR / `node-unrar-js`，压缩包解压统一走系统 libarchive（`bsdtar`，Windows 为 `tar.exe`）。
 - `npm run licenses` 会执行 `ffmpeg -version` 断言非 GPL，并校验 npm 依赖许可证白名单；
   带 `--require-binaries` 时二进制缺失也会失败。
 

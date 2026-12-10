@@ -18,7 +18,7 @@ import type {
 } from '@shared/types'
 import { MEDIA_TYPE_LABEL } from '@shared/constants'
 import { filterEntries, sortEntries } from '@shared/sort'
-import { formatBytes, formatDateTime, formatPercent } from '@shared/format'
+import { formatBytes, formatDateTime, formatDuration, formatPercent } from '@shared/format'
 import { api, errorText } from '../lib/api'
 import { Icon, type IconName } from '../lib/icons'
 import { baseName, parentPath } from '../lib/paths'
@@ -29,6 +29,7 @@ import { ConnectionPanel, type ConnectionPanelHandle } from '../components/Conne
 import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Modal } from '../components/Modal'
 import { Cover } from '../components/Cover'
+import { PlayingBars, playingKeyOf, usePlayingKey } from '../components/PlayingBars'
 import { PromptDialog } from '../components/PromptDialog'
 import { TargetPicker } from '../components/TargetPicker'
 
@@ -73,6 +74,10 @@ function entryCaption(entry: FileEntry): string {
   if (entry.isDir) return '文件夹'
   const label = MEDIA_TYPE_LABEL[entry.mediaType] ?? '文件'
   if (entry.mediaType === 'text' && entry.ext === 'txt') return `文本 · ${formatBytes(entry.size)}`
+  // 已探测过的音视频：标题下先给时长，再给体积（§14.3）
+  if (entry.duration && entry.duration > 0) {
+    return `${label} · ${formatDuration(entry.duration)} · ${formatBytes(entry.size)}`
+  }
   return `${label} · ${formatBytes(entry.size)}`
 }
 
@@ -118,6 +123,7 @@ export function BrowsePage(): JSX.Element {
   const finishOpening = useApp((state) => state.finishOpening)
   const clearLocate = useApp((state) => state.clearLocate)
   const toast = useApp((state) => state.toast)
+  const playingKey = usePlayingKey()
 
   const panelRef = useRef<ConnectionPanelHandle>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -392,6 +398,13 @@ export function BrowsePage(): JSX.Element {
         return
       }
       if (entry.mediaType === 'novel') {
+        // epub 图集（文字少、每章多图）直接进漫画阅读器，与 iOS 分发规则一致
+        if (entry.hint === 'gallery') {
+          if (Date.now() - openGuard.current < 500) return
+          openGuard.current = Date.now()
+          openViewer({ kind: 'comic', connId, path: entry.path })
+          return
+        }
         openViewer({ kind: 'novel', connId, path: entry.path })
         return
       }
@@ -538,7 +551,8 @@ export function BrowsePage(): JSX.Element {
           entry.path,
           entry.mediaType,
           entry.size,
-          entry.isDir
+          entry.isDir,
+          entry.modTime
         )
         if (!outcome.ok) throw new Error(`${outcome.error.message}（${outcome.error.code}）`)
         changed += 1
@@ -589,27 +603,31 @@ export function BrowsePage(): JSX.Element {
       return
     }
     const { trashed, failed } = outcome.data
-    if (!permanent && trashed.length === 0 && failed.length > 0) {
-      const reason = failed[0].message
-      const code = failed[0].code ? `（${failed[0].code}）` : ''
-      if (
-        window.confirm(
-          `当前连接源不支持回收站：${reason}${code}\n\n是否降级为彻底删除？此操作不可恢复。`
-        )
-      ) {
-        await removeEntries(targets, true)
-      } else {
-        toast('已取消删除')
-      }
-      return
-    }
     if (trashed.length > 0) {
       const removed = new Set(trashed.map((item) => item.originalPath))
       replaceEntries((items) => items.filter((entry) => !removed.has(entry.path)))
       clearSelection()
       setMultiMode(false)
     }
-    if (failed.length > 0) {
+    if (!permanent && failed.length > 0) {
+      // 回收站不可用（整批或混合批次）：仅对失败项询问是否降级为彻底删除
+      const failedPaths = new Set(failed.map((item) => item.path))
+      const onlyFailed = targets.filter((entry) => failedPaths.has(entry.path))
+      const reason = failed[0].message
+      const code = failed[0].code ? `（${failed[0].code}）` : ''
+      if (
+        onlyFailed.length > 0 &&
+        window.confirm(
+          `回收站不可用：${reason}${code}\n\n是否只对失败的 ${onlyFailed.length} 项降级为彻底删除？此操作不可恢复。`
+        )
+      ) {
+        await removeEntries(onlyFailed, true)
+      } else if (trashed.length === 0) {
+        toast('已取消删除')
+      } else {
+        toast(`删除失败 ${failed.length} 项：${reason}${code}`, 'error')
+      }
+    } else if (failed.length > 0) {
       const code = failed[0].code ? `（${failed[0].code}）` : ''
       toast(`删除失败 ${failed.length} 项：${failed[0].message}${code}`, 'error')
     }
@@ -639,6 +657,26 @@ export function BrowsePage(): JSX.Element {
     toast(`已下载 ${targets.length} 项`, 'info', {
       label: '显示',
       run: () => void api.app.revealPath(targets[0])
+    })
+  }
+
+  /** 离线下载（PC-606）：完整文件进下载队列，落下载目录，可断点续传 */
+  const offlineDownload = async (paths: string[]): Promise<void> => {
+    if (!connId || paths.length === 0) return
+    const outcome = await api.downloads.add(connId, paths)
+    if (!outcome.ok) {
+      toast(`离线下载失败：${outcome.error.message}（${outcome.error.code}）`, 'error')
+      return
+    }
+    const { added, skipped } = outcome.data
+    if (added === 0) {
+      toast(skipped > 0 ? '所选内容已在下载队列中' : '没有可下载的文件', 'error')
+      return
+    }
+    useApp.getState().setDownloadsOpen(true)
+    toast(`已加入离线下载队列 ${added} 项${skipped > 0 ? `，跳过 ${skipped} 项` : ''}`, 'info', {
+      label: '查看队列',
+      run: () => useApp.getState().setDownloadsOpen(true)
     })
   }
 
@@ -887,6 +925,11 @@ export function BrowsePage(): JSX.Element {
         onClick: () => void download(targets.map((item) => item.path))
       },
       {
+        label: '离线下载（加入队列）',
+        icon: 'cloud',
+        onClick: () => void offlineDownload(targets.map((item) => item.path))
+      },
+      {
         label: '另存为…',
         icon: 'download',
         onClick: () =>
@@ -949,6 +992,8 @@ export function BrowsePage(): JSX.Element {
         case 'browse.back':
         case 'browse.back.bs':
           if (!connId) return false
+          // 弹窗 / 展开态未收起时，返回键先让给弹层（§14.22）
+          if (document.querySelector('.modal-mask')) return false
           goBack()
           return true
         case 'browse.refresh':
@@ -1173,9 +1218,11 @@ export function BrowsePage(): JSX.Element {
     >
       {connId ? (
         <div className="toolbar">
-          <button type="button" className="tbtn" onClick={goBack} title="返回上一级">
-            <Icon name="arrow-left" size={16} />
-          </button>
+          {multiMode ? null : (
+            <button type="button" className="tbtn" onClick={goBack} title="返回上一级">
+              <Icon name="arrow-left" size={16} />
+            </button>
+          )}
           <span className="dir-title">{title}</span>
           {subtitle ? (
             <span className="faint" style={{ fontSize: 11 }}>
@@ -1364,9 +1411,11 @@ export function BrowsePage(): JSX.Element {
               const selected = selection.has(entry.path)
               const favorited = favoritePaths.has(entry.path)
               const pulsing = pulsePath === entry.path
+              const playing = connId !== null && playingKey === playingKeyOf(connId, entry.path)
               const classes = ['gcard']
               if (selected) classes.push('sel')
               if (pulsing) classes.push('locate-pulse')
+              if (playing) classes.push('playing')
               if (dragTarget === entry.path) classes.push('drop-target')
               return (
                 <div
@@ -1426,7 +1475,11 @@ export function BrowsePage(): JSX.Element {
                     >
                       <Icon name="star" size={13} />
                     </button>
-                    {itemProgress ? (
+                    {playing ? (
+                      <span className="ring-wrap">
+                        <PlayingBars />
+                      </span>
+                    ) : itemProgress ? (
                       <span className="ring-wrap">
                         <ProgressRing percent={itemProgress.percent} />
                       </span>
@@ -1456,9 +1509,11 @@ export function BrowsePage(): JSX.Element {
               const selected = selection.has(entry.path)
               const favorited = favoritePaths.has(entry.path)
               const pulsing = pulsePath === entry.path
+              const playing = connId !== null && playingKey === playingKeyOf(connId, entry.path)
               const classes = ['lrow']
               if (selected) classes.push('sel')
               if (pulsing) classes.push('locate-pulse')
+              if (playing) classes.push('playing')
               if (dragTarget === entry.path) classes.push('drop-target')
               return (
                 <div
@@ -1526,7 +1581,11 @@ export function BrowsePage(): JSX.Element {
                   >
                     <Icon name="star" size={14} />
                   </button>
-                  {itemProgress ? <ProgressRing percent={itemProgress.percent} /> : null}
+                  {playing ? (
+                    <PlayingBars />
+                  ) : itemProgress ? (
+                    <ProgressRing percent={itemProgress.percent} />
+                  ) : null}
                   <button
                     type="button"
                     className="row-del"
@@ -1607,6 +1666,14 @@ export function BrowsePage(): JSX.Element {
                 >
                   <Icon name="download" size={13} />
                   下载
+                </button>
+                <button
+                  type="button"
+                  className="btn gh sm"
+                  onClick={() => void offlineDownload(selectedEntries.map((entry) => entry.path))}
+                >
+                  <Icon name="cloud" size={13} />
+                  离线下载
                 </button>
                 <button
                   type="button"

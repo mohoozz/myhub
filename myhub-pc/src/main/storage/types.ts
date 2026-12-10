@@ -1,5 +1,8 @@
 import type { ConnectionRouteKind, FileEntry, StatResult, StorageErrorCode } from '@shared/types'
 
+/** 读取用途：播放分片与封面/解压走不同连接池，避免互相拖死（PC-709） */
+export type RangePurpose = 'media' | 'cover'
+
 export interface ReadRangeOptions {
   /** 起始字节，省略表示 0 */
   start?: number
@@ -9,6 +12,8 @@ export interface ReadRangeOptions {
   onProgress?: (received: number, total?: number) => void
   /** 停滞超时（默认 15s，收到数据即重置计时） */
   stallTimeoutMs?: number
+  /** 连接池归属；默认 `media`（播放），封面/解压显式传 `cover` */
+  purpose?: RangePurpose
 }
 
 export interface TestResult {

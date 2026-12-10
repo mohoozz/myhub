@@ -32,6 +32,9 @@ export const api = {
   get app() {
     return bridge().app
   },
+  get downloads() {
+    return bridge().downloads
+  },
   get logs() {
     return bridge().logs
   },

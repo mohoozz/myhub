@@ -24,6 +24,40 @@ export async function mapWithConcurrency<T, R>(
   return results
 }
 
+export type HardTimeoutOutcome<T> = { timedOut: false; value: T } | { timedOut: true }
+
+/**
+ * 非结构化硬超时（§4.7 PC-709）：先到者胜出，超时立即返回，**不等待、不取消**挂死的子任务。
+ *
+ * 与结构化并发（`await Promise.allSettled` / `AbortSignal` 收尾）不同，
+ * 底层若卡在不可中断的系统调用（网络读 / 原生解码 / SMB），这里仍能按时返回；
+ * 调用方必须在 `finally` 里自行归还许可，超时任务完成后不得再占用池容量。
+ * 落败任务由 Promise.race 订阅，迟到 rejection 不会变成 unhandled。
+ */
+export function withHardTimeout<T>(
+  task: Promise<T>,
+  timeoutMs: number,
+  onTimeout?: () => void
+): Promise<HardTimeoutOutcome<T>> {
+  const ms = Math.max(1, Math.floor(timeoutMs))
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<HardTimeoutOutcome<T>>((resolve) => {
+    timer = setTimeout(() => {
+      try {
+        onTimeout?.()
+      } finally {
+        resolve({ timedOut: true })
+      }
+    }, ms)
+  })
+  return Promise.race([
+    task.then((value): HardTimeoutOutcome<T> => ({ timedOut: false, value })),
+    timeout
+  ]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
 export function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {

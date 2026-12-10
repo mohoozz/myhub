@@ -6,6 +6,7 @@
  * - 取消时置位并中断后续排队请求。
  */
 import type { StorageAdapter } from '../storage/types'
+import { PREFETCH_CONCURRENCY } from '@shared/constants'
 import { StorageError } from '../storage/errors'
 import { SegmentCache, cacheKeyOf } from './segment-cache'
 
@@ -56,7 +57,7 @@ export class CachedRangeReader {
   private readonly cache: SegmentCache
   private readonly segmentSize: number
   private readonly prefetchConcurrency: number
-  private readonly prefetchCount: number
+  private prefetchCount: number
   private readonly controller = new AbortController()
   private readonly inFlight = new Map<number, Promise<Buffer>>()
   private readonly scheduled = new Set<number>()
@@ -73,7 +74,7 @@ export class CachedRangeReader {
     this.fingerprint = options.fingerprint
     this.cache = options.cache
     this.segmentSize = options.segmentSize ?? 1024 * 1024
-    this.prefetchConcurrency = Math.max(1, options.prefetchConcurrency ?? 4)
+    this.prefetchConcurrency = Math.max(1, options.prefetchConcurrency ?? PREFETCH_CONCURRENCY)
     this.prefetchCount = Math.max(0, options.prefetchCount ?? 8)
     this.onError = options.onError
     if (options.signal) {
@@ -101,6 +102,20 @@ export class CachedRangeReader {
     return this.cancelled
   }
 
+  /**
+   * 运行期调整前向预读分片数（按 `player.preloadSeconds` × 码率换算）。
+   * 0 表示关闭预取；调小时丢弃尚未开始排队的任务，不影响在飞分片。
+   */
+  setPrefetchCount(count: number): void {
+    const next = Math.max(0, Math.min(64, Math.floor(count)))
+    if (next === this.prefetchCount) return
+    this.prefetchCount = next
+    if (next === 0) {
+      this.queue.length = 0
+      this.scheduled.clear()
+    }
+  }
+
   private assertActive(): void {
     if (this.cancelled) throw new StorageError('Cancelled', '播放会话已取消')
   }
@@ -119,7 +134,8 @@ export class CachedRangeReader {
         start,
         end,
         signal: this.controller.signal,
-        stallTimeoutMs: 15_000
+        stallTimeoutMs: 15_000,
+        purpose: 'media'
       })) {
         this.assertActive()
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -200,7 +216,8 @@ export class CachedRangeReader {
         start: Math.max(0, start),
         ...(end >= 0 ? { end } : {}),
         signal: this.controller.signal,
-        stallTimeoutMs: 15_000
+        stallTimeoutMs: 15_000,
+        purpose: 'media'
       })) {
         this.assertActive()
         yield chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)

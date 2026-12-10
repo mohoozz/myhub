@@ -7,6 +7,8 @@ import type { MediaProbe, ProbeStream } from '@shared/player'
 import { database } from '../db/database'
 import { readProbe, writeProbe } from '../db/records/player'
 import { logger } from '../utils/logger'
+import { directories } from '../services/directory-service'
+import { favorites } from '../services/favorite-service'
 import { resolveBinary } from './binaries'
 import { heuristicProbe, parseProbeJson } from './probe-parse'
 
@@ -105,6 +107,9 @@ class ProbeService {
       if (database.isOpen() && probe.source === 'ffprobe') {
         try {
           writeProbe(database.connection, connId, path, size, modTime, probe)
+          // §14.3：时长回填到已缓存的目录列表（不重列网络目录）
+          directories.noteDuration(connId, path, probe.duration)
+          favorites.noteDuration(connId, path, probe.duration)
         } catch (error) {
           logger.warn(
             'player',
