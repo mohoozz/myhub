@@ -388,9 +388,6 @@ class PlayerService {
       })
     }
 
-    // 进入播放页后整窗为黑：同步原生窗口按钮区配色（失败路径也停在黑色错误页上）
-    this.applyTitleBarChrome(true)
-
     await this.proxy.ensureStarted()
     const cache = await this.createCache()
     const reader = new CachedRangeReader({
@@ -563,6 +560,9 @@ class PlayerService {
     this.state.setReadyInfo(probe.duration)
     this.state.setWarning(warning)
     this.startTicker()
+    // 整窗黑页要等会话广播出去、渲染进程挂上 PlayerLayer 之后才成立：
+    // 提前在 open() 开头染黑，探活/缓冲期间就会把黑块压在仍然亮色的浏览页右上角（看起来像按钮破图）
+    this.applyTitleBarChrome(true)
     broadcast('evt:player-session', session)
     broadcast('evt:player-state', this.state.snapshot())
     logger.info(

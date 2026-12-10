@@ -516,15 +516,6 @@ export function BrowsePage(): JSX.Element {
     )
   }
 
-  const focusEntry = (entry: FileEntry): void => {
-    window.requestAnimationFrame(() => {
-      scrollRef.current
-        ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(entry.path)}"]`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    })
-    setPulsePath(entry.path)
-  }
-
   const toggleFavorites = async (targets: FileEntry[]): Promise<void> => {
     if (!connId || targets.length === 0) return
     const current = targets.map(
@@ -939,11 +930,6 @@ export function BrowsePage(): JSX.Element {
           )
       },
       {
-        label: '定位到原路径',
-        icon: 'target',
-        onClick: () => focusEntry(entry)
-      },
-      {
         label: '属性',
         icon: 'info',
         onClick: () => void openProperties(entry)
@@ -1019,6 +1005,9 @@ export function BrowsePage(): JSX.Element {
           }
           return true
         case 'browse.preview':
+          // 空格在有播放器会话时归播放器（含 mini 播放条）：
+          // 这里再「快速预览」会命中 open() 的同文件分支，把 mini 顶回整窗播放页
+          if (usePlayer.getState().session) return false
           if (selection.size !== 1) return false
           {
             const first = entries.find((entry) => selection.has(entry.path))
@@ -1507,7 +1496,6 @@ export function BrowsePage(): JSX.Element {
             {visibleEntries.map((entry) => {
               const itemProgress = progress[entry.path]
               const selected = selection.has(entry.path)
-              const favorited = favoritePaths.has(entry.path)
               const pulsing = pulsePath === entry.path
               const playing = connId !== null && playingKey === playingKeyOf(connId, entry.path)
               const classes = ['lrow']
@@ -1569,35 +1557,11 @@ export function BrowsePage(): JSX.Element {
                       {entry.hint === 'gallery' ? ' · 图集' : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className={favorited ? 'row-star on' : 'row-star'}
-                    title={favorited ? '取消收藏' : '收藏'}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      void toggleFavorites([entry])
-                    }}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="star" size={14} />
-                  </button>
                   {playing ? (
                     <PlayingBars />
                   ) : itemProgress ? (
                     <ProgressRing percent={itemProgress.percent} />
                   ) : null}
-                  <button
-                    type="button"
-                    className="row-del"
-                    title="删除到回收站（Del）"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      void removeEntries([entry])
-                    }}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
                 </div>
               )
             })}

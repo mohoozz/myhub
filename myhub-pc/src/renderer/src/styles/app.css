@@ -1665,8 +1665,11 @@ button:disabled.pressed,
   display: block;
 }
 
-.card-star,
-.row-star {
+.card-star {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 22px;
@@ -1682,34 +1685,18 @@ button:disabled.pressed,
     color 0.14s ease;
 }
 
-.card-star {
-  position: absolute;
-  right: 5px;
-  top: 5px;
-  z-index: 2;
-}
-
-.row-star {
-  flex: none;
-}
-
 .gcard:hover .card-star,
 .gcard.sel .card-star,
-.card-star.on,
-.lrow:hover .row-star,
-.lrow.sel .row-star,
-.row-star.on {
+.card-star.on {
   opacity: 1;
   pointer-events: auto;
 }
 
-.card-star.on,
-.row-star.on {
+.card-star.on {
   color: #f59e0b;
 }
 
 .card-star.on svg,
-.row-star.on svg,
 .star-badge svg {
   fill: currentColor;
 }
@@ -1724,33 +1711,6 @@ button:disabled.pressed,
   background: var(--overlay-bg);
   color: #f59e0b;
   border: 1px solid var(--card-border);
-}
-
-.row-del {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  color: var(--text-faint);
-  flex: none;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.14s ease,
-    color 0.14s ease,
-    background 0.14s ease;
-}
-
-.lrow:hover .row-del,
-.lrow.sel .row-del {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.row-del:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
 }
 
 /* ============ 多选 ============ */

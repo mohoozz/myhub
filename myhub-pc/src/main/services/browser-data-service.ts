@@ -27,10 +27,16 @@ import {
 } from '../db/records/browser'
 import { logger } from '../utils/logger'
 import { settings } from '../settings/store'
+import { storedFavicon } from '../browser/favicon-cache'
 
 function ensureDb() {
   if (!database.isOpen()) throw new Error('数据库尚未就绪，浏览器数据暂不可用')
   return database.connection
+}
+
+/** 库里可能残留旧版本的远端图标 URL：统一换成渲染层可加载的本地地址 */
+function withLocalFavicon<T extends { favicon: string | null }>(item: T): T {
+  return { ...item, favicon: storedFavicon(item.favicon) }
 }
 
 function matches(query: string | undefined, ...fields: Array<string | null>): boolean {
@@ -41,7 +47,9 @@ function matches(query: string | undefined, ...fields: Array<string | null>): bo
 
 export class BrowserDataService {
   bookmarks(query?: string): BrowserBookmark[] {
-    return listBookmarks(ensureDb()).filter((item) => matches(query, item.title, item.url))
+    return listBookmarks(ensureDb())
+      .map((item) => withLocalFavicon(item))
+      .filter((item) => matches(query, item.title, item.url))
   }
 
   isBookmarked(url: string): boolean {
@@ -71,9 +79,9 @@ export class BrowserDataService {
   }
 
   history(query?: string, limit = 800): BrowserHistoryItem[] {
-    return listHistory(ensureDb(), Math.min(Math.max(limit, 1), 5000)).filter((item) =>
-      matches(query, item.title, item.url)
-    )
+    return listHistory(ensureDb(), Math.min(Math.max(limit, 1), 5000))
+      .map((item) => withLocalFavicon(item))
+      .filter((item) => matches(query, item.title, item.url))
   }
 
   recordHistory(input: { title: string; url: string; favicon?: string | null }): number {

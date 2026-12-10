@@ -47,6 +47,7 @@ import { logger } from '../utils/logger'
 import { broadcast } from '../ipc/events'
 import { getDownloadsDir } from '../app/paths'
 import { browserData } from '../services/browser-data-service'
+import { cacheFavicon, storedFavicon } from './favicon-cache'
 
 const PERSIST_PARTITION = 'persist:myhub-browser'
 const MAX_CAPTURE_WIDTH = 400
@@ -289,7 +290,7 @@ export class BrowserService {
           id,
           url: record.url,
           title: record.title || (record.url ? hostTitle(record.url) : '新标签页'),
-          favicon: typeof record.favicon === 'string' ? record.favicon : null
+          favicon: storedFavicon(typeof record.favicon === 'string' ? record.favicon : null)
         })
       }
     }
@@ -666,11 +667,20 @@ export class BrowserService {
     })
 
     wc.on('page-favicon-updated', (_event, favicons) => {
-      const favicon = favicons.find((item) => item) ?? null
-      if (!favicon) return
-      tab.favicon = favicon
-      if (tab.historyId !== null) browserData.updateHistoryMeta(tab.historyId, tab.title, favicon)
-      this.emitSoon()
+      const raw = favicons.find((item) => item) ?? null
+      if (!raw) return
+      // 远端图标在渲染层会被 CSP 拦成破图：主进程抓取后换成本地 app:// 地址；
+      // 无痕标签只做 data: 内联，不落盘。
+      const tabId = tab.id
+      const persist = !tab.incognito
+      void cacheFavicon(raw, { persist }).then((favicon) => {
+        if (!favicon) return
+        if (this.tabs.get(tabId) !== tab) return
+        tab.favicon = favicon
+        if (tab.historyId !== null) browserData.updateHistoryMeta(tab.historyId, tab.title, favicon)
+        this.persistSession()
+        this.emitSoon()
+      })
     })
 
     wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {

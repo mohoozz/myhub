@@ -49,6 +49,14 @@ function progressText(item: ReadingProgressItem): string {
   return '已读完'
 }
 
+/** 续接动作文案：媒体播/听、图片查看，其余按阅读处理，避免 mp3 也显示「继续阅读」 */
+function resumeActionText(item: ReadingProgressItem): string {
+  if (item.mediaType === 'video') return '继续播放'
+  if (item.mediaType === 'audio') return '继续收听'
+  if (item.mediaType === 'image') return '继续查看'
+  return '继续阅读'
+}
+
 function resumeText(item: ReadingProgressItem): string {
   if (item.mediaType === 'video' || item.mediaType === 'audio') {
     return item.resumeAt && item.resumeAt > 0 ? formatDuration(item.resumeAt) : '从头开始'
@@ -287,7 +295,7 @@ export function ReadingPage(): JSX.Element {
   }
 
   const menuEntries = (item: ReadingProgressItem): MenuEntry[] => [
-    { label: '继续阅读', icon: 'play', onClick: () => open(item) },
+    { label: resumeActionText(item), icon: 'play', onClick: () => open(item) },
     { label: '定位到原路径', icon: 'target', onClick: () => locate(item) },
     { label: '属性', icon: 'info', onClick: () => setProperties(item) },
     { separator: true },

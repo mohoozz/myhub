@@ -1201,11 +1201,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
                         }}
                       >
                         <span className="brow-fav" style={hueStyle(item.url)}>
-                          {item.favicon ? (
-                            <img src={item.favicon} alt="" />
-                          ) : (
-                            siteMonogram(item.title, item.url)
-                          )}
+                          <SiteIcon favicon={item.favicon} title={item.title} url={item.url} />
                         </span>
                         <span className="brow-main">
                           <span className="brow-title">{item.title}</span>
@@ -1273,11 +1269,7 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
                     }}
                   >
                     <span className="brow-fav" style={hueStyle(item.url)}>
-                      {item.favicon ? (
-                        <img src={item.favicon} alt="" />
-                      ) : (
-                        siteMonogram(item.title, item.url)
-                      )}
+                      <SiteIcon favicon={item.favicon} title={item.title} url={item.url} />
                     </span>
                     <span className="brow-main">
                       <span className="brow-title">{item.title}</span>
@@ -1541,11 +1533,39 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
 // ============ 小组件与纯函数 ============
 
 function TabIcon({ tab }: { tab: BrowserTab }): JSX.Element {
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [tab.favicon])
   if (tab.incognito) return <Icon name="unlock" size={12} />
-  if (tab.favicon) {
-    return <img className="btab-fav" src={tab.favicon} alt="" draggable={false} />
+  if (tab.favicon && !broken) {
+    return (
+      <img
+        className="btab-fav"
+        src={tab.favicon}
+        alt=""
+        draggable={false}
+        onError={() => setBroken(true)}
+      />
+    )
   }
   return <Icon name={tab.url === '' ? 'plus' : 'globe'} size={12} />
+}
+
+/** 历史 / 书签图标：加载失败（缓存被清理等）时回退到站点字标，不显示破图 */
+function SiteIcon({
+  favicon,
+  title,
+  url
+}: {
+  favicon: string | null
+  title: string
+  url: string
+}): JSX.Element {
+  const [broken, setBroken] = useState(false)
+  useEffect(() => setBroken(false), [favicon])
+  if (favicon && !broken) {
+    return <img src={favicon} alt="" onError={() => setBroken(true)} />
+  }
+  return <>{siteMonogram(title, url)}</>
 }
 
 function engineLabel(engine: BrowserSearchEngine): string {
