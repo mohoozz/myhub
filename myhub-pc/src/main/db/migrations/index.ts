@@ -194,11 +194,31 @@ const v4FavoriteModTime: Migration = {
   }
 }
 
+/**
+ * v5_download_task_timestamps：早期开发版本建出的 `downloadTask` 只有队列基础列，
+ * 缺少 `createdAt` / `updatedAt`；`user_version` 已到 4 时不会再走 v1 建表，
+ * 导致队列查询与启动归队直接抛 `SQLITE_ERROR: no such column`（PC-606）。
+ */
+const v5DownloadTimestamps: Migration = {
+  version: 5,
+  name: 'v5_download_task_timestamps',
+  up: (db) => {
+    if (!tableExists(db, 'downloadTask')) return
+    if (!hasColumn(db, 'downloadTask', 'createdAt')) {
+      db.exec('ALTER TABLE downloadTask ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0')
+    }
+    if (!hasColumn(db, 'downloadTask', 'updatedAt')) {
+      db.exec('ALTER TABLE downloadTask ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0')
+    }
+  }
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   v1Initial,
   v2FavoriteMeta,
   v3DownloadQueue,
-  v4FavoriteModTime
+  v4FavoriteModTime,
+  v5DownloadTimestamps
 ]
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0
@@ -226,7 +246,9 @@ const REQUIRED_COLUMNS: readonly (readonly [string, string])[] = [
   ['downloadTask', 'name'],
   ['downloadTask', 'bytesReceived'],
   ['downloadTask', 'bytesTotal'],
-  ['downloadTask', 'error']
+  ['downloadTask', 'error'],
+  ['downloadTask', 'createdAt'],
+  ['downloadTask', 'updatedAt']
 ]
 
 function tableExists(db: SqlDatabase, table: string): boolean {

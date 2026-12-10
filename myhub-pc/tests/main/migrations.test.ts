@@ -44,15 +44,22 @@ function userVersion(db: SqlDatabase): number {
 describe('migrate', () => {
   it('空库一次建到最新版本', () => {
     const db = openMemory()
-    expect(migrate(db)).toBe(4)
-    expect(userVersion(db)).toBe(4)
+    expect(migrate(db)).toBe(5)
+    expect(userVersion(db)).toBe(5)
     const tables = tableNames(db)
     for (const table of ['connection', 'credential', 'favorite', 'mediaProbe', 'novelIndex']) {
       expect(tables).toContain(table)
     }
     expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir', 'modTime']))
     expect(columnsOf(db, 'downloadTask')).toEqual(
-      expect.arrayContaining(['name', 'bytesReceived', 'bytesTotal', 'error'])
+      expect.arrayContaining([
+        'name',
+        'bytesReceived',
+        'bytesTotal',
+        'error',
+        'createdAt',
+        'updatedAt'
+      ])
     )
     db.close()
   })
@@ -84,8 +91,8 @@ describe('migrate', () => {
       PRAGMA user_version = 6;
     `)
 
-    expect(migrate(db)).toBe(4)
-    expect(userVersion(db)).toBe(4)
+    expect(migrate(db)).toBe(5)
+    expect(userVersion(db)).toBe(5)
     expect(tableNames(db)).toEqual(expect.arrayContaining(['credential', 'mediaProbe', 'feedItem']))
     expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir', 'modTime']))
 
@@ -120,11 +127,56 @@ describe('migrate', () => {
       );
       PRAGMA user_version = 1;
     `)
-    expect(migrate(db)).toBe(4)
+    expect(migrate(db)).toBe(5)
     expect(columnsOf(db, 'favorite')).toEqual(expect.arrayContaining(['name', 'isDir', 'modTime']))
     expect(columnsOf(db, 'downloadTask')).toEqual(
-      expect.arrayContaining(['name', 'bytesReceived', 'bytesTotal', 'error'])
+      expect.arrayContaining([
+        'name',
+        'bytesReceived',
+        'bytesTotal',
+        'error',
+        'createdAt',
+        'updatedAt'
+      ])
     )
+    db.close()
+  })
+
+  it('user_version 已到 4 但 downloadTask 缺时间戳时补列，旧任务保留', () => {
+    const db = openMemory()
+    db.exec(`
+      CREATE TABLE downloadTask (
+        id           TEXT PRIMARY KEY,
+        connectionID TEXT NOT NULL,
+        remotePath   TEXT NOT NULL,
+        localPath    TEXT NOT NULL DEFAULT '',
+        status       TEXT NOT NULL DEFAULT 'pending',
+        progress     REAL NOT NULL DEFAULT 0,
+        name TEXT NOT NULL DEFAULT '',
+        bytesReceived INTEGER NOT NULL DEFAULT 0,
+        bytesTotal INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO downloadTask (id, connectionID, remotePath, status)
+        VALUES ('t1', 'c1', '/PC/a.bin', 'running');
+      PRAGMA user_version = 4;
+    `)
+
+    expect(migrate(db)).toBe(5)
+    expect(columnsOf(db, 'downloadTask')).toEqual(
+      expect.arrayContaining(['createdAt', 'updatedAt'])
+    )
+    expect(
+      db.prepare('SELECT status FROM downloadTask WHERE id = ?').get<{ status: string }>('t1')
+        ?.status
+    ).toBe('running')
+    expect(() =>
+      db
+        .prepare(
+          `UPDATE downloadTask SET status = 'queued', updatedAt = ? WHERE status = 'running'`
+        )
+        .run(1)
+    ).not.toThrow()
     db.close()
   })
 })
