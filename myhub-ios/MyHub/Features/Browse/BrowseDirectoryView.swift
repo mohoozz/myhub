@@ -60,6 +60,8 @@ struct BrowseDirectoryView: View {
     @State private var showSearchBar = true
     /// 搜索输入框焦点：聚焦期间锁定搜索框可见，避免键盘弹出引发的布局抖动把它收起
     @FocusState private var searchFieldFocused: Bool
+    /// 已因「定位到原路径」清空过搜索词的定位 token：每次定位只清一次，避免输入过程中反复清空
+    @State private var clearedSearchToken: UUID?
     /// 左滑删除后的「撤销」提示条
     @StateObject private var undoToast = UndoToastState()
 
@@ -154,12 +156,13 @@ struct BrowseDirectoryView: View {
     /// 本次定位 token：同一文件重复定位时值不同，驱动重新滚动定位
     private var highlightToken: UUID? { highlightPath == nil ? nil : locator.highlight?.token }
 
-    /// 定位滚动任务键：目标路径 / 定位 token / 目录加载态与展示条目数
+    /// 定位滚动任务键：目标路径 / 定位 token / 目录加载态 / 展示条目数 / 搜索框聚焦态
     private struct HighlightScrollKey: Equatable {
         var path: String?
         var token: UUID?
         var loaded: Bool
         var count: Int
+        var focused: Bool
     }
 
     private var highlightScrollKey: HighlightScrollKey {
@@ -167,7 +170,8 @@ struct BrowseDirectoryView: View {
             path: highlightPath,
             token: highlightToken,
             loaded: viewModel.state == .loaded,
-            count: viewModel.displayedEntries.count
+            count: viewModel.displayedEntries.count,
+            focused: searchFieldFocused
         )
     }
 
@@ -515,11 +519,17 @@ struct BrowseDirectoryView: View {
     /// 滚动定位到「定位到原路径」目标文件
     private func scrollToHighlightIfNeeded(_ proxy: ScrollViewProxy) async {
         guard let target = highlightPath, viewModel.state == .loaded else { return }
-        // 目标被当前搜索过滤时先清空搜索，保证目标出现在展示列表中
-        if !viewModel.searchText.isEmpty,
-           !viewModel.displayedEntries.contains(where: { $0.path == target }) {
-            viewModel.searchText = ""
+        // 每次定位只清空一次遮挡目标的搜索词：`highlightScrollKey` 含展示条目数，
+        // 搜索输入会让条目数变化并重启本任务，若每次都清空则输入第二个字符即被抹掉
+        if let token = highlightToken, clearedSearchToken != token {
+            clearedSearchToken = token
+            if !viewModel.searchText.isEmpty,
+               !viewModel.displayedEntries.contains(where: { $0.path == target }) {
+                viewModel.searchText = ""
+            }
         }
+        // 正在搜索框输入时不滚动：避免条目数变化引发滚动位置被拉回目标
+        guard !searchFieldFocused else { return }
         if let token = highlightToken {
             // 高亮续期：从「目标即将可见」起重新计满约 10s
             locator.keepAliveHighlight(token: token)
