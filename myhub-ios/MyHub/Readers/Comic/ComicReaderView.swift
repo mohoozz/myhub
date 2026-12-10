@@ -12,6 +12,8 @@ struct ComicReaderView: View {
     @State private var controlsVisible = false
     /// 条漫模式程序滚动意图（ScrollViewReader 消费）：目标页 + 对齐锚点
     @State private var scrollIntent: WebtoonScrollIntent?
+    /// 条漫最近可见页布局（判断目标页是否被顶偏，滚动中每帧更新）
+    @State private var scrollSnapshot = WebtoonScrollSnapshot()
     /// 左滑退出的跟手位移（屏幕左边缘右滑时内容整体右移，松手超过阈值关闭阅读器）
     @State private var edgeDragOffset: CGFloat = 0
 
@@ -92,6 +94,12 @@ struct ComicReaderView: View {
             }
         }
         .offset(x: edgeDragOffset)
+        // 用户一动手就结束条漫程序滚动窗口：窗口内的定点重试会与滑动抢内容，
+        // 表现为刚进入阅读器开始滑动时画面短暂上下抖动
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { _ in cancelScrollIntent() }
+        )
         .background(
             // 左滑退出：从屏幕左边缘右滑关闭阅读器。手势实际挂在 window 上（见 EdgeSwipeBack）
             EdgeSwipeBack(
@@ -102,9 +110,10 @@ struct ComicReaderView: View {
                     let screenWidth = UIScreen.main.bounds.width
                     // 灵敏判定：位移过 1/4 屏宽，或向右快速轻扫即退出
                     if translation > screenWidth * 0.25 || velocity > 600 {
-                        // 超过阈值：内容滑出屏幕后关闭
-                        withAnimation(.appQuick) { edgeDragOffset = screenWidth }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        // 超过阈值：内容完整滑出屏幕后再关闭。关闭要等滑出动画走完（appQuick 0.18s），
+                        // 否则 dismiss 转场在偏移动画中途启动，画面会「一顿」
+                        withAnimation(.appQuick) { edgeDragOffset = max(screenWidth, edgeDragOffset) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                             onClose()
                         }
                     } else {
@@ -232,7 +241,16 @@ struct ComicReaderView: View {
                 }
             }
             .coordinateSpace(name: "webtoon")
+            .background(
+                // 记录视口高度：锚点对齐位置换算需要真实可视高度（安全区内外不同）
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { scrollSnapshot.viewportHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { scrollSnapshot.viewportHeight = $0 }
+                }
+            )
             .onPreferenceChange(WebtoonVisibleKey.self) { values in
+                scrollSnapshot.frames = values
                 // 最接近屏幕中点的页视为当前页；恢复定位中 / 程序滚动期间不回写（防止覆盖恢复页）
                 guard scrollIntent == nil, !viewModel.isRestoring, !values.isEmpty else { return }
                 let mid = UIScreen.main.bounds.height / 2
@@ -251,9 +269,13 @@ struct ComicReaderView: View {
                 guard let intent = scrollIntent, intent.page == target else { return }
                 runProgrammaticScroll(reader, intent: intent, animated: false)
             }
-            // 页宽高比逐个补齐会让懒加载页高变化、整段内容位移：定位窗口内重新钉住目标页
-            .onChange(of: viewModel.pageRatios) { _ in
-                guard let intent = scrollIntent else { return }
+            // 只有定位页之前的页高变化会把它顶偏；之后的页变化不影响它的位置。
+            // 且只在顶偏超过容差时重钉，否则每张页解码都硬跳一次，与滑动叠加即「上下震动」
+            .onChange(of: viewModel.pageRatios) { ratios in
+                guard let intent = scrollIntent,
+                      ratios.keys.contains(where: { $0 <= intent.page }),
+                      needsRepin(intent)
+                else { return }
                 reader.scrollTo(intent.page, anchor: intent.anchor)
             }
         }
@@ -262,6 +284,11 @@ struct ComicReaderView: View {
     /// 程序滚动到当前页（首次进入恢复 / 切入条漫）
     private func scrollToCurrent(_ reader: ScrollViewProxy, animated: Bool) {
         let target = viewModel.page
+        // 首页页顶：LazyVStack 初建即在顶部，无需定位；仍起定位窗口只会和用户滑动抢内容
+        if target == 0, viewModel.pageOffset <= 0.001 {
+            viewModel.endWebtoonRestore()
+            return
+        }
         AppLogger.shared.log(
             "条漫恢复定位: 目标第\(target + 1)页 页内偏移=\(String(format: "%.2f", viewModel.pageOffset))",
             module: "comic-reader"
@@ -279,7 +306,7 @@ struct ComicReaderView: View {
         let delays: [TimeInterval] = [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.9, 1.2]
         for delay in delays {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard scrollIntent?.id == intent.id else { return }
+                guard scrollIntent?.id == intent.id, needsRepin(intent) else { return }
                 if animated {
                     withAnimation(.appQuick) { reader.scrollTo(target, anchor: intent.anchor) }
                 } else {
@@ -297,6 +324,23 @@ struct ComicReaderView: View {
                 AppLogger.shared.log("条漫恢复定位完成: 停留第\(viewModel.page + 1)页", module: "comic-reader")
             }
         }
+    }
+
+    /// 目标页是否已被顶偏到必须重钉：容差内不动，小幅位移被硬跳回去反而是可见的二次抖动
+    private func needsRepin(_ intent: WebtoonScrollIntent) -> Bool {
+        guard let frame = scrollSnapshot.frames[intent.page], frame.height > 0 else { return true }
+        let viewport = scrollSnapshot.viewportHeight > 0
+            ? scrollSnapshot.viewportHeight : UIScreen.main.bounds.height
+        // 锚点对齐时页顶 y = a·(视口高 − 页高)
+        let expected = intent.anchor.y * (viewport - frame.height)
+        return abs(frame.minY - expected) > 24
+    }
+
+    /// 用户开始滑动：立即放弃程序滚动窗口（含恢复期），把内容交还给手势
+    private func cancelScrollIntent() {
+        guard scrollIntent != nil else { return }
+        scrollIntent = nil
+        viewModel.endWebtoonRestore()
     }
 
     /// 恢复定位 anchor：把页内偏移 f（页面被屏顶切割的分数位置）还原到屏顶。
@@ -822,7 +866,14 @@ private struct ZoomableScrollView<Content: View>: UIViewRepresentable {
 
 // MARK: - 条漫可见页偏好键
 
+/// 条漫滚动快照：最近可见页 frame + 视口高度（引用类型，滚动中每帧更新也不触发视图重算）
+private final class WebtoonScrollSnapshot {
+    var frames: [Int: CGRect] = [:]
+    var viewportHeight: CGFloat = 0
+}
+
 /// 条漫程序滚动意图：目标页 + 对齐锚点（恢复定位按页内偏移换算，跳页固定 `.top`）
+/// `id` 区分同一目标页的多次跳转，避免上一轮的延时重试提前结束新一轮定位
 private struct WebtoonScrollIntent: Equatable {
     let id = UUID()
     let page: Int

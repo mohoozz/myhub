@@ -7,12 +7,16 @@ import SwiftUI
 struct MiniCoverPreview: UIViewRepresentable {
     /// PlayerCore.videoOutput（AVPlayer / VLCMediaPlayer）
     let output: Any?
+    /// 下拉瞬消进 mini：全屏内容此刻已透明，创建宿主时立即接管共享画面，
+    /// 不必等 fullScreenCover 退场动画结束（否则预览先黑一段再被搬进来）。
+    var takeover: Bool = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> SurfaceHostView {
         let view = SurfaceHostView()
         view.style = .cover
+        if takeover { VideoSurface.shared.beginMiniHandover() }
         context.coordinator.attach(output: output, to: view)
         return view
     }

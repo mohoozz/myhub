@@ -185,7 +185,7 @@ struct MiniPlayer: View {
                         }
                 }
             } else {
-                MiniCoverPreview(output: core.videoOutput)
+                MiniCoverPreview(output: core.videoOutput, takeover: player.isMinimizing)
             }
         }
         .frame(width: coverSize, height: coverSize)

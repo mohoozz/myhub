@@ -1,5 +1,6 @@
 import AVFoundation
 import MobileVLCKit
+import QuartzCore
 import UIKit
 
 /// 画面承载方式
@@ -48,6 +49,10 @@ final class VideoSurface {
     private weak var owner: SurfaceHostView?
     /// 宿主栈：后声明者优先；宿主退场时把画面交还给仍在窗口中的上一个宿主
     private var hosts: [SurfaceHostView] = []
+    /// 「瞬消进 mini」交接期：此时全屏内容层已被瞬时置为透明，画面可以立刻交给 mini，
+    /// 不必等 fullScreenCover 退场动画结束（否则 mini 预览先黑一段，再被搬进来）。
+    /// 全屏宿主离场（release）后自动失效。
+    private var miniHandover = false
 
     private init() {}
 
@@ -91,6 +96,12 @@ final class VideoSurface {
 
     // MARK: - 宿主流转
 
+    /// 瞬消进 mini：全屏内容已被瞬时置为透明，请求画面优先交给 mini 宿主。
+    /// 这里只置标志、不立刻搬运：mini 宿主随后 claim 时按 `preferredHost` 承接。
+    func beginMiniHandover() {
+        miniHandover = true
+    }
+
     /// 宿主声明自己要承载画面（进入窗口 / 布局时调用）
     func claim(_ host: SurfaceHostView) {
         // 先剔除已离场的宿主，避免栈被拆掉的视图撑住
@@ -103,6 +114,8 @@ final class VideoSurface {
     /// 宿主退场：把画面交还给仍在窗口中的上一个宿主（全屏 ↔ mini 双向切换都靠这里兜底）
     func release(_ host: SurfaceHostView) {
         hosts.removeAll { $0 === host }
+        // 全屏宿主离场即交接完成：恢复正常「全屏优先」，不影响下次进出 mini
+        if host.style.isFullscreen { miniHandover = false }
         guard owner === host else { return }
         owner = nil
         if preferredHost() != nil {
@@ -115,8 +128,12 @@ final class VideoSurface {
 
     /// 画面优先给全屏宿主：既避免「进 mini 时全屏还在退场动画里就先把画面抽走」造成的闪烁，
     /// 也保证「mini 退场动画期间展开全屏」时画面立刻回到全屏。
+    /// 例外是瞬消进 mini 的交接期：全屏内容已经透明，直接给 mini，避免 mini 预览空窗。
     private func preferredHost() -> SurfaceHostView? {
         let alive = hosts.filter { $0.window != nil }
+        if miniHandover, let cover = alive.last(where: { !$0.style.isFullscreen }) {
+            return cover
+        }
         return alive.last(where: { $0.style.isFullscreen }) ?? alive.last
     }
 
@@ -133,11 +150,16 @@ final class VideoSurface {
         if let layer = playerLayer, layer.videoGravity != host.style.videoGravity {
             layer.videoGravity = host.style.videoGravity
         }
-        if view.superview !== host {
-            view.frame = host.bounds
-            host.addSubview(view)
-        } else if view.frame != host.bounds {
-            view.frame = host.bounds
+        // 搬画面 / 改尺寸一律禁用隐式动画：宿主流转常发生在 SwiftUI 动画事务里
+        // （mini 入场 `.appQuick`、fullScreenCover 退场），放任隐式动画会让画面从全屏几何
+        // 动画到封面几何，即下拉进 mini 时「先黑、再把画面缩小到预览区」的残影。
+        UIView.performWithoutAnimation {
+            if view.superview !== host {
+                view.frame = host.bounds
+                host.addSubview(view)
+            } else if view.frame != host.bounds {
+                view.frame = host.bounds
+            }
         }
         if changed {
             AppLogger.shared.log(
@@ -195,6 +217,11 @@ final class PlayerRenderUIView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 子层跟随时同样禁用隐式动画：AVPlayerLayer 不随 UIView 布局事务，
+        // 在动画事务里改 frame 会自己「缩放」一次（画面缩到封面尺寸的观感来源之一）。
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer.sublayers?.forEach { $0.frame = bounds }
+        CATransaction.commit()
     }
 }

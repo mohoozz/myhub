@@ -495,15 +495,24 @@ final class ComicReaderViewModel: ObservableObject {
         }
     }
 
-    /// 立即上报（退出 / 翻完）
-    func report(force: Bool) {
+    /// 立即上报（退出 / 翻完）。deferWrite：退出阅读器时延后写库，避开返回转场
+    func report(force: Bool, deferWrite: Bool = false) {
         reportTask?.cancel()
         reportTask = nil
-        if force { reportNow() }
+        if force { reportNow(deferredWrite: deferWrite) }
     }
 
-    private func reportNow() {
+    private func reportNow(deferredWrite: Bool = false) {
         guard state == .ready, pageCount > 0 else { return }
+        if deferredWrite {
+            // 返回列表的转场期间同步写 SQLite 并触发「正在阅读」列表重载会掉帧，等转场结束再写
+            // （0.5s 内退出 App 会丢这一次进度，翻页本身也有 3s 节流上报兜底）
+            Task {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                self.reportNow()
+            }
+            return
+        }
         ComicProgressStore.save(
             connectionID: connectionID,
             path: entry.path,
@@ -527,7 +536,7 @@ final class ComicReaderViewModel: ObservableObject {
 
     /// 退出阅读器：强制上报 + 释放归档
     func teardown() {
-        report(force: true)
+        report(force: true, deferWrite: true)
         ratioSaveTask?.cancel()
         ratioSaveTask = nil
         persistRatios()
