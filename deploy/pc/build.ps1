@@ -150,13 +150,45 @@ Write-Host "输出目录：$dist"
 # ---------------- 1. 环境检查 ----------------
 
 Step "检查构建环境"
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+$minNode = [version]"22.12.0"
+
+function Get-NodeVer([string]$exe) {
+    try { return [version]((& $exe -v 2>$null).TrimStart('v')) } catch { return $null }
+}
+
+$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+$nodeOk = $false
+if ($nodeCmd) {
+    $v = Get-NodeVer $nodeCmd.Source
+    if ($v -and $v -ge $minNode) { $nodeOk = $true }
+}
+
+# 系统 Node 缺失或版本过低时，回退到工程内便携版：deploy\.cache\tools\node-v22.*-win-x64
+if (-not $nodeOk) {
+    $toolsDir = Join-Path $deploy ".cache\tools"
+    if (Test-Path -LiteralPath $toolsDir) {
+        $portable = Get-ChildItem -LiteralPath $toolsDir -Directory -Filter "node-v*" -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "node.exe" } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Where-Object { $v = Get-NodeVer $_; $v -and $v -ge $minNode } |
+            Select-Object -First 1
+        if ($portable) {
+            $env:Path = "$(Split-Path -Parent $portable);$env:Path"
+            $nodeOk = $true
+            Warn "使用工程内便携版 Node：$portable"
+        }
+    }
+}
+
+if (-not $nodeOk) {
+    if ($nodeCmd) {
+        $cur = (& node -v).TrimStart('v')
+        throw "Node.js 版本过低（当前 $cur），Electron 45 需要 22.12.0 及以上。可安装新版，或把便携版解压到 $toolsDir\node-v22.x-win-x64\"
+    }
     throw "找不到 node。请先安装 Node.js 22.12 或更高版本：https://nodejs.org/"
 }
 $nodeVersion = (& node -v).TrimStart('v')
-if ([version]$nodeVersion -lt [version]"22.12.0") {
-    throw "Node.js 版本过低（当前 $nodeVersion），Electron 45 需要 22.12.0 及以上"
-}
 Ok "Node.js $nodeVersion"
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw "找不到 npm" }
 
