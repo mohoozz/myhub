@@ -98,9 +98,14 @@ function displayNameOf(storedName: string): string {
  * 移动失败时不吞错，返回具体原因交由渲染层决定是否降级为彻底删除。
  */
 class TrashService {
-  async remove(connId: string, paths: string[]): Promise<DeleteResult> {
+  async remove(
+    connId: string,
+    paths: string[],
+    onProgress?: (completed: number) => void
+  ): Promise<DeleteResult> {
     const adapter = adapterOf(connId)
     const result: DeleteResult = { trashed: [], failed: [] }
+    let completed = 0
 
     try {
       await withTransientRetry(() => adapter.mkdir(TRASH_DIR))
@@ -145,6 +150,8 @@ class TrashService {
         const shape = storageErrorShape(error)
         result.failed.push({ path, message: describeFailure(error), code: shape.code })
       }
+      completed += 1
+      onProgress?.(completed)
     }
 
     if (result.trashed.length > 0) {
@@ -153,9 +160,14 @@ class TrashService {
     return result
   }
 
-  async permanentRemove(connId: string, paths: string[]): Promise<DeleteResult> {
+  async permanentRemove(
+    connId: string,
+    paths: string[],
+    onProgress?: (completed: number) => void
+  ): Promise<DeleteResult> {
     const adapter = adapterOf(connId)
     const result: DeleteResult = { trashed: [], failed: [] }
+    let completed = 0
     for (const rawPath of paths) {
       const path = normalizeVirtualPath(rawPath)
       try {
@@ -170,6 +182,8 @@ class TrashService {
         const shape = storageErrorShape(error)
         result.failed.push({ path, message: describeFailure(error), code: shape.code })
       }
+      completed += 1
+      onProgress?.(completed)
     }
     return result
   }

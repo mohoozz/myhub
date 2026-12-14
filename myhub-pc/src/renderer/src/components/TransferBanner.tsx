@@ -21,8 +21,11 @@ export function TransferBanner(): JSX.Element | null {
   return (
     <div className="transfer-banner">
       {visible.slice(-2).map((item) => {
+        const isDelete = item.kind === 'delete'
         const percent =
           item.total > 0 ? Math.min(100, Math.round((item.transferred / item.total) * 100)) : null
+        const indeterminate =
+          percent === null || (isDelete && item.status === 'running' && item.transferred === 0)
         return (
           <div
             className={item.status === 'error' ? 'transfer-row error' : 'transfer-row'}
@@ -33,17 +36,21 @@ export function TransferBanner(): JSX.Element | null {
               {item.status === 'error' ? (item.error ?? '传输失败') : item.label}
             </span>
             <span className="transfer-size">
-              {formatBytes(item.transferred)}
-              {item.total > 0 ? ` / ${formatBytes(item.total)}` : ''}
-              {percent !== null ? ` · ${percent}%` : ''}
+              {isDelete
+                ? item.total > 0
+                  ? `${item.transferred} / ${item.total} 项`
+                  : ''
+                : `${formatBytes(item.transferred)}${
+                    item.total > 0 ? ` / ${formatBytes(item.total)}` : ''
+                  }${percent !== null ? ` · ${percent}%` : ''}`}
             </span>
             <div className="transfer-bar">
               <i
-                className={percent === null ? 'indeterminate' : ''}
-                style={percent === null ? undefined : { width: `${percent}%` }}
+                className={indeterminate ? 'indeterminate' : ''}
+                style={indeterminate ? undefined : { width: `${percent}%` }}
               />
             </div>
-            {item.status === 'running' ? (
+            {item.status === 'running' && !isDelete ? (
               <button
                 type="button"
                 className="tbtn"

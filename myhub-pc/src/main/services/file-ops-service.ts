@@ -430,6 +430,12 @@ class FileOpsService {
   }
 
   async remove(connId: string, paths: string[], permanent = false): Promise<DeleteResult> {
+    const singleName = paths.length === 1 ? fileNameOf(normalizeVirtualPath(paths[0])) : ''
+    const tracker = transfers.begin(
+      'delete',
+      paths.length === 1 && singleName ? singleName : `${paths.length} 项`,
+      paths.length
+    )
     // §14.25：删除前留快照（收藏 + 阅读进度，含原 id），撤销时按原 id 回插
     const snapshots = new Map<string, DeletedSnapshot>()
     if (!permanent) {
@@ -438,9 +444,17 @@ class FileOpsService {
         snapshots.set(path, buildSnapshot(connId, path))
       }
     }
-    const result = permanent
-      ? await trash.permanentRemove(connId, paths)
-      : await trash.remove(connId, paths)
+    const bump = (): void => tracker.advance(1)
+    let result: DeleteResult
+    try {
+      result = permanent
+        ? await trash.permanentRemove(connId, paths, bump)
+        : await trash.remove(connId, paths, bump)
+      tracker.done()
+    } catch (error) {
+      tracker.cancel()
+      throw error
+    }
     let progressRemoved = 0
     for (const item of result.trashed) {
       if (!permanent && item.id) {
