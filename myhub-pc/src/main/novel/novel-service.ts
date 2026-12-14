@@ -20,7 +20,7 @@ import type {
   NovelOpenResult,
   NovelProgressReport
 } from '@shared/novel'
-import { NOVEL_INDEX_VERSION, textStreamOf } from '@shared/novel'
+import { EPUB_GALLERY_VERSION, NOVEL_INDEX_VERSION, textStreamOf } from '@shared/novel'
 import type { TextEncoding } from '@shared/types'
 import { TEXT_CHUNK_BYTES } from '@shared/constants'
 import { getAppPaths } from '../app/paths'
@@ -33,6 +33,7 @@ import {
   writeNovelIndex,
   writeNovelProgress
 } from '../db/records/novel'
+import type { NovelIndexRow } from '../db/records/novel'
 import { connections } from '../services/connection-service'
 import { comicHints } from '../services/hint-cache'
 import {
@@ -318,7 +319,8 @@ class NovelService {
       encoding: 'utf-8',
       title: meta.title || titleFromPath(path),
       coverUrl,
-      gallery: meta.gallery
+      gallery: meta.gallery,
+      galleryV: EPUB_GALLERY_VERSION
     }
     writeNovelIndex(database.connection, connId, path, size, modTime, payload)
     logger.info('novel-index', `已解析 epub ${path}（${chapters.length} 章）`)
@@ -366,6 +368,9 @@ class NovelService {
         row.payload.chapters.length > 0 &&
         row.payload.chapters.every((chapter) => format === 'txt' || Boolean(chapter.href))
       ) {
+        if (format === 'epub' && row.payload.galleryV !== EPUB_GALLERY_VERSION) {
+          await this.refreshEpubGallery(connId, adapter, path, info.size, info.modTime, row)
+        }
         const book: NovelBook = {
           connId,
           path,
@@ -395,6 +400,35 @@ class NovelService {
     this.books.set(`${connId}|${path}`, book)
     this.writeMeta(book)
     return book
+  }
+
+  /**
+   * 旧版图集判定按「每章 ≥3 图」，逐页一图的漫画会被漏判成小说。
+   * 打开时按新算法重新抽样判定并回写索引；解析失败（如离线）保留旧结果。
+   */
+  private async refreshEpubGallery(
+    connId: string,
+    adapter: StorageAdapter,
+    path: string,
+    size: number,
+    modTime: number,
+    row: NovelIndexRow
+  ): Promise<void> {
+    try {
+      const meta = await parseEpub(adapter, path, size, { cover: false })
+      const payload: NovelIndexPayload = {
+        ...row.payload,
+        gallery: meta.gallery,
+        galleryV: EPUB_GALLERY_VERSION
+      }
+      row.payload = payload
+      writeNovelIndex(database.connection, connId, path, size, modTime, payload)
+    } catch (error) {
+      logger.debug(
+        'novel-index',
+        `epub 图集重判定失败 ${path}：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
   }
 
   private async ensureBook(connId: string, path: string, rebuild = false): Promise<NovelBook> {

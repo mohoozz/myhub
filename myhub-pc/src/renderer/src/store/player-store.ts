@@ -135,8 +135,6 @@ let lastProgressAt = 0
 let preparedSessionId: string | null = null
 let listenersBound = false
 let pendingOpen = 0
-/** open() 期间新会话到位后要切全屏（打开前已有 mini/悬浮会话时不在开头提前切） */
-let pendingFullOnAdopt = false
 /** 已尝试过降级的层（`sessionId:tier`），防止 A→B→A 反复重开 */
 let fallbackTriedKey: string | null = null
 let fallbackPending = false
@@ -403,15 +401,17 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     adoptSession(session) {
       const previous = get().session
       const same = previous?.id === session.id
-      // 打开流程里主进程会先终止旧会话，但渲染层为防闪烁会暂时保留旧 session；
-      // 新会话真正到位这一刻再切全屏，避免加载期间旧播放层被撑成整窗
-      const goFull = !same && pendingFullOnAdopt
-      if (goFull) pendingFullOnAdopt = false
+      // 形态（full / mini / 悬浮窗）由当前 UI 决定，换会话不改：mini 播放时点另一首
+      // 仍然回到 mini 播放条，只有原本没有会话（open() 里置 full）才从全屏开始。
+      // mpv 例外：它自己开原生窗口，mini / 悬浮窗承载不了，必须回到全屏控制层
+      const mustFull =
+        !same && session.engine === 'mpv' && (get().mode !== 'full' || get().floating)
+      if (mustFull && get().floating) void api.player.exitFloat().catch(() => undefined)
       set({
         session,
         busy: false,
         error: null,
-        ...(goFull ? { mode: 'full' as const } : {}),
+        ...(mustFull ? { mode: 'full' as const, floating: false } : {}),
         ...(same
           ? {}
           : {
@@ -456,9 +456,8 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       }
       pendingOpen += 1
       fallbackTriedKey = null
-      // 已有会话（mini 播放条 / 悬浮窗）时先保持原形态继续显示：主进程打开新文件会先
-      // 关掉旧会话，若这里提前切 full，旧播放层会占满整窗，和「正在打开」提示同时出现
-      pendingFullOnAdopt = current !== null
+      // 已有会话（mini 播放条 / 悬浮窗）时保持当前形态：主进程打开新文件会先关掉旧会话，
+      // 这里既不提前切 full、也不在 adoptSession 时补切，旧播放层就不会被撑成整窗
       const preferredSpeed = useApp.getState().settings['player.defaultSpeed']
       set({
         busy: true,
@@ -481,12 +480,16 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
           })
         )
         get().adoptSession(session)
-        if (useApp.getState().settings['player.startFullscreen']) {
+        // mini / 悬浮窗里换片不进全屏，否则播放条会被全屏窗口套住
+        if (
+          useApp.getState().settings['player.startFullscreen'] &&
+          get().mode === 'full' &&
+          !get().floating
+        ) {
           set({ fullscreen: true })
           if (session.engine === 'mpv') void api.player.setFullscreen(true).catch(() => undefined)
         }
       } catch (error) {
-        pendingFullOnAdopt = false
         set({ busy: false, session: null, status: null, error: { message: errorText(error) } })
       } finally {
         pendingOpen = Math.max(0, pendingOpen - 1)

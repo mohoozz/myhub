@@ -18,6 +18,7 @@ import { usePlayer } from '../store/player-store'
 import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Cover } from '../components/Cover'
 import { PlayingBars, usePlayingKey } from '../components/PlayingBars'
+import { ProgressRing, progressFillStyle, useProgressStyle } from '../components/ProgressIndicator'
 import { Modal } from '../components/Modal'
 
 const TYPE_ICON: Record<ReadingProgressItem['mediaType'], IconName> = {
@@ -71,42 +72,11 @@ function resumeText(item: ReadingProgressItem): string {
   return '—'
 }
 
-function ProgressRing({
-  percent,
-  finished,
-  size = 20
-}: {
-  percent: number
-  finished: boolean
-  size?: number
-}): JSX.Element {
-  const radius = 9
-  const circumference = 2 * Math.PI * radius
-  const clamped = finished ? 1 : Math.max(0, Math.min(1, percent))
-  return (
-    <svg
-      className={finished ? 'ring on' : 'ring'}
-      style={{ width: size, height: size }}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <circle className="bg" cx="12" cy="12" r={radius} />
-      <circle
-        className="fg"
-        cx="12"
-        cy="12"
-        r={radius}
-        strokeDasharray={circumference}
-        strokeDashoffset={circumference * (1 - clamped)}
-      />
-    </svg>
-  )
-}
-
 /** 正在阅读（PC-209）：封面 / 进度 / 续读入口 / 多选与批量操作 */
 export function ReadingPage(): JSX.Element {
   const reading = useApp((state) => state.reading)
   const viewMode = useApp((state) => state.settings['reading.viewMode'])
+  const progressStyle = useProgressStyle()
   const fileNameLines = useApp((state) => state.settings['browse.fileNameLines'])
   const setSetting = useApp((state) => state.setSetting)
   const refreshReading = useApp((state) => state.refreshReading)
@@ -407,6 +377,11 @@ export function ReadingPage(): JSX.Element {
                   ]
                     .filter(Boolean)
                     .join(' ')}
+                  style={
+                    progressStyle === 'bar'
+                      ? progressFillStyle(item.percent, item.finished)
+                      : undefined
+                  }
                   title={`${titleOf(item)}\n${item.connectionName}${item.filePath}`}
                   onClick={(event) => onItemClick(item, event)}
                   onContextMenu={(event) => {
@@ -430,12 +405,18 @@ export function ReadingPage(): JSX.Element {
                   </div>
                   <div className="cname">{titleOf(item)}</div>
                   <div className="reading-foot">
-                    <div className="reading-progress">
-                      <ProgressRing percent={item.percent} finished={item.finished} />
+                    {progressStyle === 'bar' ? (
                       <span className={item.finished ? 'reading-pct finished' : 'reading-pct'}>
                         {progressText(item)}
                       </span>
-                    </div>
+                    ) : (
+                      <div className="reading-progress">
+                        <ProgressRing percent={item.percent} finished={item.finished} />
+                        <span className={item.finished ? 'reading-pct finished' : 'reading-pct'}>
+                          {progressText(item)}
+                        </span>
+                      </div>
+                    )}
                     <span className="reading-when">{formatRelativeTime(item.updatedAt)}</span>
                   </div>
                 </div>
@@ -460,6 +441,11 @@ export function ReadingPage(): JSX.Element {
                   ]
                     .filter(Boolean)
                     .join(' ')}
+                  style={
+                    progressStyle === 'bar'
+                      ? progressFillStyle(item.percent, item.finished)
+                      : undefined
+                  }
                   title={`${titleOf(item)}\n${item.connectionName}${item.filePath}`}
                   onClick={(event) => onItemClick(item, event)}
                   onContextMenu={(event) => {
@@ -483,7 +469,9 @@ export function ReadingPage(): JSX.Element {
                     </div>
                   </div>
                   <div className="reading-progress compact">
-                    <ProgressRing percent={item.percent} finished={item.finished} size={22} />
+                    {progressStyle === 'ring' ? (
+                      <ProgressRing percent={item.percent} finished={item.finished} size={22} />
+                    ) : null}
                     <span className={item.finished ? 'reading-pct finished' : 'reading-pct'}>
                       {progressText(item)}
                     </span>

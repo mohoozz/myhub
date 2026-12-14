@@ -9,6 +9,12 @@ export type NovelFormat = 'txt' | 'epub'
 /** 索引结构版本：v2 起超长章节按 `TEXT_CHUNK_BYTES` 切块（§14.11） */
 export const NOVEL_INDEX_VERSION = 2
 
+/**
+ * epub 图集判定算法版本：旧版按「每章 ≥3 图」判断，逐页一图的漫画会漏判成小说。
+ * 版本不一致时打开会重新抽样判定并回写索引（只影响 epub）。
+ */
+export const EPUB_GALLERY_VERSION = 2
+
 /** 章节索引项：txt 记录全局字节区间，epub 记录 spine 资源路径 */
 export interface NovelChapter {
   index: number
@@ -110,6 +116,8 @@ export interface NovelIndexPayload {
   title?: string
   coverUrl?: string | null
   gallery?: boolean
+  /** 图集判定算法版本（见 `EPUB_GALLERY_VERSION`），仅 epub 使用 */
+  galleryV?: number
 }
 
 /** 纯文本块流：块间以 1 个字符分隔，`start` 为块首在章内的字符偏移 */

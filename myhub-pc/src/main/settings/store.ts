@@ -21,6 +21,7 @@ const ENUMS: Partial<Record<SettingsKey, readonly string[]>> = {
   'browse.sortKey': ['name', 'size', 'modTime'],
   'favorites.viewMode': ['grid', 'list'],
   'reading.viewMode': ['grid', 'list'],
+  'reading.progressStyle': ['bar', 'ring'],
   'reader.theme': ['auto', 'day', 'night', 'sepia'],
   'reader.pageMode': ['paging', 'scroll'],
   'reader.comicDirection': ['auto', 'rtl', 'ltr'],

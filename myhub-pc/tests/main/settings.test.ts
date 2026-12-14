@@ -11,6 +11,9 @@ describe('coerceSetting', () => {
     expect(coerceSetting('app.themeMode', 'dark')).toBe('dark')
     expect(coerceSetting('app.themeMode', 'neon')).toBeUndefined()
     expect(coerceSetting('browse.viewMode', 'list')).toBe('list')
+    expect(coerceSetting('reading.progressStyle', 'bar')).toBe('bar')
+    expect(coerceSetting('reading.progressStyle', 'ring')).toBe('ring')
+    expect(coerceSetting('reading.progressStyle', 'pie')).toBeUndefined()
   })
 
   it('数值范围与取整', () => {

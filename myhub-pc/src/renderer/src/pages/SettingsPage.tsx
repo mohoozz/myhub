@@ -764,6 +764,16 @@ export function SettingsPage(): JSX.Element {
                   format={(next) => `${next} 行`}
                 />
                 <SegRow
+                  label="进度显示"
+                  hint="浏览与「正在阅读」页共用；进度条按文件总长显示，长内容更易判断"
+                  value={settings['reading.progressStyle']}
+                  options={[
+                    { value: 'bar', label: '进度条' },
+                    { value: 'ring', label: '圆环' }
+                  ]}
+                  onChange={(next) => void setSetting('reading.progressStyle', next)}
+                />
+                <SegRow
                   label="打开方式"
                   hint="双击打开时单击仅选中"
                   value={settings['browse.openOnSingleClick'] ? 'single' : 'double'}

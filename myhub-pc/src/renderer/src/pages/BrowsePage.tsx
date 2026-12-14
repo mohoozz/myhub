@@ -31,6 +31,7 @@ import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Modal } from '../components/Modal'
 import { Cover } from '../components/Cover'
 import { PlayingBars, playingKeyOf, usePlayingKey } from '../components/PlayingBars'
+import { ProgressRing, progressFillStyle, useProgressStyle } from '../components/ProgressIndicator'
 import { PromptDialog } from '../components/PromptDialog'
 import { TargetPicker } from '../components/TargetPicker'
 
@@ -90,25 +91,6 @@ function joinPath(dir: string, name: string): string {
   return dir === '/' ? `/${name}` : `${dir}/${name}`
 }
 
-function ProgressRing({ percent }: { percent: number }): JSX.Element {
-  const radius = 9
-  const circumference = 2 * Math.PI * radius
-  const clamped = Math.max(0, Math.min(1, percent))
-  return (
-    <svg className="ring" viewBox="0 0 24 24" aria-hidden="true">
-      <circle className="bg" cx="12" cy="12" r={radius} />
-      <circle
-        className="fg"
-        cx="12"
-        cy="12"
-        r={radius}
-        strokeDasharray={circumference}
-        strokeDashoffset={circumference * (1 - clamped)}
-      />
-    </svg>
-  )
-}
-
 export function BrowsePage(): JSX.Element {
   const connections = useApp((state) => state.connections)
   const favorites = useApp((state) => state.favorites)
@@ -116,6 +98,7 @@ export function BrowsePage(): JSX.Element {
   const viewMode = useApp((state) => state.settings['browse.viewMode'])
   const fileNameLines = useApp((state) => state.settings['browse.fileNameLines'])
   const openOnSingleClick = useApp((state) => state.settings['browse.openOnSingleClick'])
+  const progressStyle = useProgressStyle()
   const resetToken = useApp((state) => state.resetToken)
   const pageActive = useApp((state) => state.page === 'browse')
   const setSetting = useApp((state) => state.setSetting)
@@ -1415,6 +1398,11 @@ export function BrowsePage(): JSX.Element {
                   key={entry.path}
                   data-path={entry.path}
                   className={classes.join(' ')}
+                  style={
+                    progressStyle === 'bar' && itemProgress
+                      ? progressFillStyle(itemProgress.percent, itemProgress.finished)
+                      : undefined
+                  }
                   draggable={!multiMode}
                   onDragStart={(event) => beginDrag(event, entry)}
                   onDragEnd={() => setDragTarget(null)}
@@ -1472,9 +1460,12 @@ export function BrowsePage(): JSX.Element {
                       <span className="ring-wrap">
                         <PlayingBars />
                       </span>
-                    ) : itemProgress ? (
+                    ) : itemProgress && progressStyle === 'ring' ? (
                       <span className="ring-wrap">
-                        <ProgressRing percent={itemProgress.percent} />
+                        <ProgressRing
+                          percent={itemProgress.percent}
+                          finished={itemProgress.finished}
+                        />
                       </span>
                     ) : null}
                   </div>
@@ -1512,6 +1503,11 @@ export function BrowsePage(): JSX.Element {
                   key={entry.path}
                   data-path={entry.path}
                   className={classes.join(' ')}
+                  style={
+                    progressStyle === 'bar' && itemProgress
+                      ? progressFillStyle(itemProgress.percent, itemProgress.finished)
+                      : undefined
+                  }
                   draggable={!multiMode}
                   onDragStart={(event) => beginDrag(event, entry)}
                   onDragEnd={() => setDragTarget(null)}
@@ -1561,10 +1557,11 @@ export function BrowsePage(): JSX.Element {
                       {entry.hint === 'gallery' ? ' · 图集' : ''}
                     </div>
                   </div>
-                  {playing ? (
-                    <PlayingBars />
+                  {playing ? <PlayingBars /> : null}
+                  {itemProgress && progressStyle === 'bar' ? (
+                    <span className="row-pct">{formatPercent(itemProgress.percent)}</span>
                   ) : itemProgress ? (
-                    <ProgressRing percent={itemProgress.percent} />
+                    <ProgressRing percent={itemProgress.percent} finished={itemProgress.finished} />
                   ) : null}
                 </div>
               )

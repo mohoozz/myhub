@@ -100,9 +100,13 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
   const isMac = api.platform.isMac
   const [menu, setMenu] = useState<'speed' | 'audio' | 'subtitle' | null>(null)
   const [dragTime, setDragTime] = useState<number | null>(null)
+  /** 指针悬停在进度条上时预览的时间（秒） */
+  const [hoverTime, setHoverTime] = useState<number | null>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const dragTimer = useRef<number | null>(null)
   const draggingRef = useRef(false)
+  /** 最近一次真正下发的 seek 目标：点按（未拖动）时避免 pointerdown/pointerup 连发两次 */
+  const issuedRef = useRef<number | null>(null)
 
   const durationSafe = duration > 0 ? duration : (session?.duration ?? 0)
   const seekTarget = status?.seekTarget ?? null
@@ -142,6 +146,11 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
     [durationSafe]
   )
 
+  const commitSeek = (target: number): void => {
+    issuedRef.current = target
+    void usePlayer.getState().seekTo(target)
+  }
+
   const startDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (durationSafe <= 0) return
     event.stopPropagation()
@@ -151,10 +160,12 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
     const target = seekFromEvent(event.clientX)
     setDragTime(target)
     // 点击进度条立即跳转（不等待 pointerup）
-    void usePlayer.getState().seekTo(target)
+    commitSeek(target)
   }
 
   const moveDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    // 悬停预览与拖动共用同一次指针移动：没按下时只更新时间气泡
+    if (durationSafe > 0) setHoverTime(seekFromEvent(event.clientX))
     if (!draggingRef.current) return
     event.stopPropagation()
     const target = seekFromEvent(event.clientX)
@@ -163,7 +174,7 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
     if (dragTimer.current !== null) window.clearTimeout(dragTimer.current)
     dragTimer.current = window.setTimeout(() => {
       dragTimer.current = null
-      void usePlayer.getState().seekTo(target)
+      commitSeek(target)
     }, 200)
   }
 
@@ -177,7 +188,11 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
     }
     const target = seekFromEvent(event.clientX)
     setDragTime(null)
-    void usePlayer.getState().seekTo(target)
+    const issued = issuedRef.current
+    issuedRef.current = null
+    // 未拖动 / 落点与已下发位置一致时不再重发：重复 seek 会重置主进程的 seek 吸附，
+    // 并与随后的 click 事件抢时序（表现为起播卡在菊花）
+    if (issued === null || Math.abs(issued - target) > 0.5) commitSeek(target)
   }
 
   if (!session) return null
@@ -316,14 +331,29 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
+          onPointerLeave={() => setHoverTime(null)}
+          // pointerdown 的 stopPropagation 挡不住随后的 click：点进度条会冒泡到
+          // 播放画布的 onClick → togglePlay，把 seek 期间的暂停报成用户暂停，菊花常驻
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
         >
           <div className="rail" />
           <div className="buf" style={{ width: `${bufferedPercent * 100}%` }} />
           <div className="played" style={{ width: `${percent * 100}%` }} />
           <div className="knob" style={{ left: `calc(${percent * 100}% - 6px)` }} />
-          {seekTarget !== null && durationSafe > 0 ? (
+          {/* 目标标记只在拖动中才有意义：非拖动时 displayTime 就是 seekTarget，
+              滑块本身已经落在目标上，再画一条竖线只会和滑块重叠成污点 */}
+          {dragTime !== null && seekTarget !== null && durationSafe > 0 ? (
             <div className="seek-target" style={{ left: `${(seekTarget / durationSafe) * 100}%` }}>
               <i />
+            </div>
+          ) : null}
+          {hoverTime !== null && durationSafe > 0 ? (
+            <div
+              className="p-tip"
+              style={{ left: `${Math.max(0, Math.min(1, hoverTime / durationSafe)) * 100}%` }}
+            >
+              {formatDuration(hoverTime)}
             </div>
           ) : null}
         </div>

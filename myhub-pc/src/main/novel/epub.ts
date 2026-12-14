@@ -257,6 +257,33 @@ export interface EpubBookMeta {
   gallery: boolean
 }
 
+export interface EpubGallerySample {
+  /** 该章正文字符数（不含标签） */
+  text: number
+  /** 该章 `<img>` 数量 */
+  images: number
+}
+
+const GALLERY_TEXT_LIMIT = 300
+const GALLERY_IMAGE_PAGE_RATIO = 0.6
+
+/**
+ * 图集判定（漫画 vs 小说）。
+ *
+ * 逐页一图的漫画 epub 每个 spine 项只有 1 张图、几乎没有正文，
+ * 按「每章多图」判断会漏判成小说；改为看「图片页占比」：
+ * 文字极少且多数页含图即视为图集。
+ */
+export function classifyEpubGallery(samples: readonly EpubGallerySample[]): boolean {
+  if (samples.length === 0) return false
+  const text = samples.reduce((sum, sample) => sum + sample.text, 0) / samples.length
+  if (text >= GALLERY_TEXT_LIMIT) return false
+  const imagePages = samples.filter((sample) => sample.images > 0).length
+  if (imagePages / samples.length >= GALLERY_IMAGE_PAGE_RATIO) return true
+  const avgImages = samples.reduce((sum, sample) => sum + sample.images, 0) / samples.length
+  return avgImages >= 3
+}
+
 /** 清单 href → 包内路径（相对 OPF 目录） */
 function resolveManifestHref(opfDir: string, item: ManifestItem): string {
   const href = safeDecodeUri(item.href)
@@ -270,7 +297,8 @@ function resolveManifestHref(opfDir: string, item: ManifestItem): string {
 export async function parseEpub(
   adapter: StorageAdapter,
   path: string,
-  size: number
+  size: number,
+  options: { cover?: boolean } = {}
 ): Promise<EpubBookMeta> {
   const zip = new RangeZipReader(adapter, path, size)
   await zip.ready()
@@ -330,32 +358,35 @@ export async function parseEpub(
   }
   if (chapters.length === 0) throw new Error('EPUB 没有可读章节')
 
-  // 图集判定：抽样正文，文本极少且插图密集 → 更像漫画
-  let textTotal = 0
-  let imageTotal = 0
+  // 图集判定：抽样正文，文字极少且图片页占多数 → 更像漫画
+  const samples: EpubGallerySample[] = []
   const sampleCount = Math.min(5, chapters.length)
   for (let index = 0; index < sampleCount; index += 1) {
     const html = await zip.text(chapters[index].href)
     if (!html) continue
-    textTotal += stripTags(html).length
-    imageTotal += (html.match(/<img\b/gi) ?? []).length
+    samples.push({
+      text: stripTags(html).length,
+      images: (html.match(/<img\b/gi) ?? []).length
+    })
   }
-  const gallery = sampleCount > 0 && textTotal / sampleCount < 300 && imageTotal / sampleCount >= 3
+  const gallery = classifyEpubGallery(samples)
 
   let cover: { bytes: Buffer; ext: string } | null = null
-  const coverItem = coverFromOpf(opf, manifest)
-  if (coverItem) {
-    const bytes = await zip.read(resolveItemHref(coverItem), 12 * 1024 * 1024)
-    if (bytes) {
-      const lower = coverItem.href.toLowerCase()
-      const ext = lower.endsWith('.png')
-        ? 'png'
-        : lower.endsWith('.webp')
-          ? 'webp'
-          : lower.endsWith('.gif')
-            ? 'gif'
-            : 'jpg'
-      cover = { bytes, ext }
+  if (options.cover !== false) {
+    const coverItem = coverFromOpf(opf, manifest)
+    if (coverItem) {
+      const bytes = await zip.read(resolveItemHref(coverItem), 12 * 1024 * 1024)
+      if (bytes) {
+        const lower = coverItem.href.toLowerCase()
+        const ext = lower.endsWith('.png')
+          ? 'png'
+          : lower.endsWith('.webp')
+            ? 'webp'
+            : lower.endsWith('.gif')
+              ? 'gif'
+              : 'jpg'
+        cover = { bytes, ext }
+      }
     }
   }
 

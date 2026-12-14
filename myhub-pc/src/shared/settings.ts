@@ -15,6 +15,8 @@ export type EmbeddedSubtitleEncoding = 'auto' | 'utf-8' | 'gbk' | 'big5' | 'utf-
 export type RemuxAudioPolicy = 'never' | 'aac'
 export type BrowserSearchEngine = 'google' | 'bing' | 'baidu' | 'custom'
 export type UserAgentMode = 'platform' | 'desktop' | 'mobile'
+/** 阅读进度指示：条形（按文件总长显示）或环形 */
+export type ProgressIndicatorStyle = 'bar' | 'ring'
 
 export interface SettingsShape {
   // 外观
@@ -30,6 +32,7 @@ export interface SettingsShape {
   // 收藏 / 阅读
   'favorites.viewMode': ViewMode
   'reading.viewMode': ViewMode
+  'reading.progressStyle': ProgressIndicatorStyle
   // 阅读器
   'reader.fontSize': number
   'reader.lineSpacing': number
@@ -103,6 +106,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'browse.showFeedEntry': false,
   'favorites.viewMode': 'grid',
   'reading.viewMode': 'grid',
+  'reading.progressStyle': 'bar',
   'reader.fontSize': 17,
   'reader.lineSpacing': 1.6,
   'reader.theme': 'auto',
