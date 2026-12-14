@@ -13,6 +13,7 @@ import type {
   ConnectionConfig,
   ConnectionType,
   MediaType,
+  ProgressSnapshot,
   TextEncoding
 } from '@shared/types'
 import type { PlayerProgress, PlayerReport } from '@shared/player'
@@ -826,6 +827,38 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
           connId: requireString(item?.connId, 'connId'),
           path: requireString(item?.path, 'path')
         }))
+      )
+    },
+
+    'progress:restore': ({ rows }: { rows?: ProgressSnapshot[] }) => {
+      if (!Array.isArray(rows)) throw new Error('参数缺失：rows')
+      return reading.restore(
+        rows.map((row) => {
+          if (!row || typeof row !== 'object') throw new Error('参数缺失：rows')
+          const numbers = {
+            id: Number(row.id),
+            percent: Number(row.percent),
+            finished: Number(row.finished),
+            updatedAt: Number(row.updatedAt),
+            fileSize: Number(row.fileSize),
+            modTime: Number(row.modTime)
+          }
+          for (const value of Object.values(numbers)) {
+            if (!Number.isFinite(value)) throw new Error('参数缺失：rows')
+          }
+          if (row.cover !== null && typeof row.cover !== 'string') {
+            throw new Error('参数缺失：cover')
+          }
+          return {
+            ...numbers,
+            connectionID: requireString(row.connectionID, 'connectionID'),
+            filePath: requireString(row.filePath, 'filePath'),
+            mediaType: requireString(row.mediaType, 'mediaType') as MediaType,
+            title: typeof row.title === 'string' ? row.title : '',
+            cover: row.cover,
+            progressJSON: typeof row.progressJSON === 'string' ? row.progressJSON : '{}'
+          }
+        })
       )
     },
 

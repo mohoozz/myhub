@@ -16,7 +16,6 @@ import { ConcurrencyLimiter } from '../utils/limiter'
 import { logger } from '../utils/logger'
 import { broadcast } from '../ipc/events'
 import { connections } from './connection-service'
-import { comicHints } from './hint-cache'
 
 function toListing(
   connection: Connection,
@@ -93,9 +92,7 @@ class DirectoryService {
       const raw = await this.listPool.run(() => adapter.list(dir))
       // 回收站是挂载点根目录下的隐藏目录，不进入浏览列表
       const visible = dir === '/' ? raw.filter((entry) => entry.name !== TRASH_DIR_NAME) : raw
-      // 目录层类型预判（epub 图集 / 内容嗅探）回填徽标
-      const enriched = this.withDurations(connection.id, comicHints.apply(connection.id, visible))
-      const entries = enriched
+      const entries = this.withDurations(connection.id, visible)
       connections.dirCache.write(connection.id, dir, entries)
       const listing = toListing(connection, dir, entries, false, Date.now())
       broadcast('evt:dir-updated', listing)

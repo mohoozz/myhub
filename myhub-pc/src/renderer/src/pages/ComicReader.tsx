@@ -96,6 +96,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
   const [scrollRatio, setScrollRatio] = useState(0)
   const [nextBook, setNextBook] = useState<ComicNextResult | null>(null)
   const [nextDismissed, setNextDismissed] = useState(false)
+  const [chromeVisible, setChromeVisible] = useState(true)
 
   const aliveRef = useRef(true)
   const pageMeta = useRef(new Map<number, PendingPage>())
@@ -111,6 +112,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
   const webtoonRef = useRef<HTMLDivElement | null>(null)
   const scrollFrame = useRef(0)
   const panDrag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  const panMoved = useRef(false)
   const pendingScroll = useRef<number | null>(null)
   const thumbCache = useRef(new Map<number, string>())
   const thumbsSheetRef = useRef<HTMLDivElement | null>(null)
@@ -197,6 +199,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
     setWarning('')
     setNextBook(null)
     setNextDismissed(false)
+    setChromeVisible(true)
     setPhase('正在打开漫画…')
     setDownloadPercent(-1)
     pageMeta.current.clear()
@@ -394,6 +397,23 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
     setPan({ x: 0, y: 0 })
   }, [])
 
+  /** 点击画面：隐藏 / 显示工具栏（设置面板打开时先关闭面板） */
+  const toggleChrome = useCallback((): void => {
+    if (menuOpen) {
+      setMenuOpen(false)
+      return
+    }
+    setChromeVisible((visible) => !visible)
+  }, [menuOpen])
+
+  const onStageClick = useCallback((): void => {
+    if (panMoved.current) {
+      panMoved.current = false
+      return
+    }
+    toggleChrome()
+  }, [toggleChrome])
+
   const onWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>): void => {
       if (event.ctrlKey) {
@@ -423,6 +443,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>): void => {
+      panMoved.current = false
       if (zoom <= 1 || mode === 'webtoon') return
       const rect = stageRef.current?.getBoundingClientRect()
       panDrag.current = {
@@ -444,6 +465,9 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
     (event: ReactPointerEvent<HTMLDivElement>): void => {
       const drag = panDrag.current
       if (!drag) return
+      if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) > 4) {
+        panMoved.current = true
+      }
       const rect = stageRef.current?.getBoundingClientRect()
       const limitX = rect ? (rect.width * (zoom - 1)) / 2 : 0
       const limitY = rect ? (rect.height * (zoom - 1)) / 2 : 0
@@ -605,6 +629,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
     <div
       className="comic-reader"
       data-mode={mode}
+      data-chrome={chromeVisible ? 'on' : 'off'}
       style={{ '--comic-brightness': String(brightness) } as CSSProperties}
     >
       <div className={isMac ? 'comic-topbar mac' : 'comic-topbar'}>
@@ -722,7 +747,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
           ) : null}
         </div>
       ) : mode === 'webtoon' ? (
-        <div className="comic-webtoon" ref={webtoonRef} onWheel={onWheel}>
+        <div className="comic-webtoon" ref={webtoonRef} onWheel={onWheel} onClick={toggleChrome}>
           <div className="comic-flow">
             {pages.map((page) => {
               const bitmap = bitmaps.current.get(page.index) ?? null
@@ -760,6 +785,7 @@ export function ComicReader({ target }: { target: ViewerTarget }): JSX.Element {
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onDoubleClick={toggleZoom}
+          onClick={onStageClick}
           style={{ cursor: zoom > 1 ? 'grab' : 'default' }}
         >
           <div

@@ -1,3 +1,4 @@
+import type { ProgressSnapshot } from '@shared/types'
 import type { SqlDatabase } from '../driver'
 
 export interface ProgressSummary {
@@ -180,23 +181,26 @@ export function deleteProgressPath(db: SqlDatabase, connectionID: string, path: 
 }
 
 /** 删除前的阅读进度快照（§14.25 撤销）：含自增 id，目录场景带上子路径 */
-export interface ProgressSnapshotRow {
-  id: number
-  connectionID: string
-  filePath: string
-  mediaType: string
-  title: string
-  cover: string | null
-  progressJSON: string
-  percent: number
-  finished: number
-  updatedAt: number
-  fileSize: number
-  modTime: number
-}
+export type ProgressSnapshotRow = ProgressSnapshot
 
 interface RawSnapshotRow extends Omit<ProgressSnapshotRow, 'connectionID'> {
   connectionID: string
+}
+
+/** 单条记录精确快照（不含子路径），用于「删除阅读记录」的撤销 */
+export function snapshotProgressExact(
+  db: SqlDatabase,
+  connectionID: string,
+  filePath: string
+): ProgressSnapshotRow[] {
+  return db
+    .prepare(
+      `SELECT id, connectionID, filePath, mediaType, title, cover, progressJSON,
+              percent, finished, updatedAt, fileSize, modTime
+       FROM readingProgress
+       WHERE connectionID = ? AND filePath = ?`
+    )
+    .all<RawSnapshotRow>(connectionID, filePath)
 }
 
 export function snapshotProgressPath(

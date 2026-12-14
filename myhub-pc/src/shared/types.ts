@@ -42,11 +42,6 @@ export interface FileEntry {
   /** 小写扩展名，不含点；目录为空串 */
   ext: string
   mediaType: MediaType
-  /**
-   * 目录层类型预判徽标（PC-111）：`comic` / `novel` / `gallery`。
-   * 压缩包与 epub 的图集抽样判定在漫画阅读里程碑补齐，M0 仅按扩展名给文件级徽标。
-   */
-  hint?: EntryHint
   /** 音视频时长（秒）；仅当 mediaProbe 已有匹配指纹的探测结果时回填（§14.3） */
   duration?: number
 }
@@ -176,6 +171,23 @@ export interface ReadingProgressItem {
   pageIndex?: number
 }
 
+/** 阅读记录删除快照（撤销用，字段与 readingProgress 行一致） */
+export interface ProgressSnapshot {
+  id: number
+  connectionID: string
+  filePath: string
+  mediaType: MediaType
+  title: string
+  cover: string | null
+  progressJSON: string
+  percent: number
+  /** 0 / 1 */
+  finished: number
+  updatedAt: number
+  fileSize: number
+  modTime: number
+}
+
 export interface WindowBounds {
   x?: number
   y?: number
@@ -244,9 +256,6 @@ export interface ImagePreview {
 export interface CoverResult {
   url: string
 }
-
-/** 目录层类型预判徽标（PC-111），与右键「以…打开」一致 */
-export type EntryHint = 'comic' | 'novel' | 'gallery'
 
 /** 回收站条目（PC-106） */
 export interface TrashEntry {

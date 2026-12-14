@@ -9,6 +9,8 @@ import {
   progressOf,
   recentProgress,
   renameProgressPath,
+  restoreProgressSnapshots,
+  snapshotProgressExact,
   updateProgressStat
 } from '@main/db/records/progress'
 
@@ -145,5 +147,26 @@ describe('阅读进度记录合并', () => {
       finished: true,
       percent: 0.9
     })
+  })
+
+  it('单条删除快照只含精确路径，并可按原字段撤销回插', () => {
+    writeProgress(db, '/videos/a.mp4', 0.3, false, 1234)
+    writeProgress(db, '/videos/sub/a.mp4', 0.4, false, 2345)
+    const snapshot = snapshotProgressExact(db, 'c1', '/videos/a.mp4')
+    expect(snapshot).toHaveLength(1)
+    expect(snapshot[0]).toMatchObject({
+      connectionID: 'c1',
+      filePath: '/videos/a.mp4',
+      percent: 0.3,
+      updatedAt: 1234
+    })
+    expect(deleteProgressRecord(db, 'c1', '/videos/a.mp4')).toBe(1)
+    expect(progressOf(db, 'c1', '/videos/a.mp4')).toBeNull()
+    expect(progressOf(db, 'c1', '/videos/sub/a.mp4')).not.toBeNull()
+
+    expect(restoreProgressSnapshots(db, snapshot)).toBe(1)
+    const restored = recentProgress(db, 10).find((row) => row.filePath === '/videos/a.mp4')
+    expect(restored).toMatchObject({ percent: 0.3, updatedAt: 1234, fileSize: 100, modTime: 200 })
+    expect(restoreProgressSnapshots(db, snapshot)).toBe(0)
   })
 })

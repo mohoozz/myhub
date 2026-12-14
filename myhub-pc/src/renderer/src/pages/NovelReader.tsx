@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type WheelEvent as ReactWheelEvent
+} from 'react'
 import type { CSSProperties } from 'react'
 import type { NovelAnchor, NovelBlock, NovelBook, NovelChapterContent } from '@shared/novel'
 import { blockAtOffset, clampCodePointOffset, textStreamOf } from '@shared/novel'
@@ -10,6 +18,35 @@ import { useApp, type ViewerTarget } from '../store/app-store'
 
 const COLUMN_GAP = 56
 const REPORT_DEBOUNCE_MS = 700
+/** 滚轮翻页节流：一次滚动事件簇只翻一页 */
+const WHEEL_TURN_MS = 260
+/** 滚动模式同时挂载的章节上限：太少会在边界反复取章，太多会拖慢渲染 */
+const MAX_FLOW_PARTS = 8
+/** 距渲染流首 / 流尾多近时续接相邻章 */
+const FLOW_EDGE_PX = 480
+
+interface FlowPart {
+  index: number
+  content: NovelChapterContent
+}
+
+/** 章节在滚动容器内容坐标系里的顶部偏移 */
+function sectionTop(element: HTMLElement, section: HTMLElement): number {
+  return (
+    section.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop
+  )
+}
+
+/** 裁剪渲染流：只从远离当前章的一端丢，保证当前章前后都还留着 */
+function capFlow(parts: FlowPart[], current: number, direction: 'next' | 'prev'): FlowPart[] {
+  const result = [...parts]
+  while (result.length > MAX_FLOW_PARTS) {
+    if (direction === 'next' && result[0].index < current - 1) result.shift()
+    else if (direction === 'prev' && result[result.length - 1].index > current + 1) result.pop()
+    else break
+  }
+  return result
+}
 
 interface PendingPosition {
   chapterCharOffset?: number
@@ -28,6 +65,13 @@ function themeOf(theme: ReaderTheme, dark: boolean): 'day' | 'night' | 'sepia' {
 
 function clampPage(value: number, total: number): number {
   return Math.max(0, Math.min(Math.max(0, total - 1), Math.floor(value)))
+}
+
+/** 等插图解码完再更新状态：否则分页测量会把图片当 0 宽，页数算少一页 */
+function decodeImage(source: string): Promise<void> {
+  const image = new Image()
+  image.src = source
+  return image.decode().catch(() => undefined)
 }
 
 /** 小说阅读器（PC-205 / PC-206）：分页 / 滚动、目录抽屉、字号行距主题、锚点进度 */
@@ -60,19 +104,29 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
   const [warning, setWarning] = useState('')
   const [tocOpen, setTocOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [chromeVisible, setChromeVisible] = useState(true)
   const [images, setImages] = useState<Record<string, string>>({})
   const [scrollPercent, setScrollPercent] = useState(0)
+  const [flowParts, setFlowParts] = useState<FlowPart[]>([])
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const columnsRef = useRef<HTMLDivElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const pageRef = useRef(0)
+  const wheelAt = useRef(0)
   const pendingRef = useRef<PendingPosition | null>(null)
   const chapterCache = useRef(new Map<number, NovelChapterContent>())
   const imageCache = useRef<Record<string, string>>({})
   const pageCountCache = useRef(new Map<string, number>())
   const latestAnchor = useRef<NovelAnchor | null>(null)
   const atEndRef = useRef(false)
+  const flowPartsRef = useRef<FlowPart[]>([])
+  const flowBusy = useRef(false)
+  const flowBuilding = useRef(false)
+  const flowGen = useRef(0)
+  const chapterIndexRef = useRef(0)
+  const scrollWithinRef = useRef(0)
+  const keepVisible = useRef<{ index: number; offset: number } | null>(null)
 
   const stream = useMemo(() => textStreamOf(chapter?.blocks ?? []), [chapter])
   const chapters = book?.chapters ?? []
@@ -138,9 +192,7 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     if (pageMode === 'paging') {
       offset = offsetOfPage(pageRef.current)
     } else {
-      const element = scrollRef.current
-      const range = element ? Math.max(1, element.scrollHeight - element.clientHeight) : 1
-      const ratio = element ? Math.max(0, Math.min(1, element.scrollTop / range)) : 0
+      const ratio = Math.max(0, Math.min(1, scrollWithinRef.current))
       offset = Math.round(ratio * stream.total)
     }
     const located = blockAtOffset(stream, offset)
@@ -184,6 +236,11 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     imageCache.current = {}
     setImages({})
     pageCountCache.current.clear()
+    flowGen.current += 1
+    flowBuilding.current = false
+    flowBusy.current = false
+    flowPartsRef.current = []
+    setFlowParts([])
 
     void (async () => {
       try {
@@ -241,6 +298,92 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     [book, target.connId, target.path]
   )
 
+  /** 取一章内容（优先缓存）；滚动模式用它把相邻章拼进同一条流 */
+  const fetchPart = useCallback(
+    async (index: number): Promise<FlowPart | null> => {
+      if (!book || index < 0 || index >= book.chapters.length) return null
+      const cached = chapterCache.current.get(index)
+      if (cached) return { index, content: cached }
+      try {
+        const content = unwrap(await api.novel.chapter(target.connId, target.path, index))
+        chapterCache.current.set(index, content)
+        return { index, content }
+      } catch {
+        return null
+      }
+    },
+    [book, target.connId, target.path]
+  )
+
+  /** 渲染流上方内容将变化前，记下当前可见章相对视口的偏移，渲染后还原 */
+  const snapshotKeepVisible = useCallback((): void => {
+    const element = scrollRef.current
+    if (!element) return
+    const section = element.querySelector<HTMLElement>(
+      `[data-chapter="${chapterIndexRef.current}"]`
+    )
+    if (!section) return
+    keepVisible.current = {
+      index: chapterIndexRef.current,
+      offset: element.scrollTop - sectionTop(element, section)
+    }
+  }, [])
+
+  /** 滚到流尾 / 流首时把相邻章接进同一条流 */
+  const growFlow = useCallback(
+    async (direction: 'next' | 'prev'): Promise<void> => {
+      const parts = flowPartsRef.current
+      if (flowBusy.current || !parts.length) return
+      const edge = direction === 'next' ? parts[parts.length - 1].index : parts[0].index
+      flowBusy.current = true
+      try {
+        const part = await fetchPart(direction === 'next' ? edge + 1 : edge - 1)
+        if (!part) return
+        const current = flowPartsRef.current
+        if (current.some((item) => item.index === part.index)) return
+        const prevFirst = current[0].index
+        const merged = direction === 'next' ? [...current, part] : [part, ...current]
+        const next = capFlow(merged, chapterIndexRef.current, direction)
+        if (next[0].index !== prevFirst) snapshotKeepVisible()
+        flowPartsRef.current = next
+        setFlowParts(next)
+      } finally {
+        flowBusy.current = false
+      }
+    },
+    [fetchPart, snapshotKeepVisible]
+  )
+
+  // 滚动模式：当前章不在渲染流里（打开、目录跳转、切换模式）就重建窗口
+  useEffect(() => {
+    if (pageMode !== 'scroll' || !book || !chapter) return
+    if (flowPartsRef.current.some((part) => part.index === chapterIndex)) {
+      // 目标章已经在流里：取消可能还在进行的旧窗口重建
+      if (flowBuilding.current) {
+        flowBuilding.current = false
+        flowGen.current += 1
+      }
+      return
+    }
+    const gen = ++flowGen.current
+    flowBuilding.current = true
+    void (async () => {
+      const loaded: FlowPart[] = []
+      for (const index of [chapterIndex - 1, chapterIndex, chapterIndex + 1]) {
+        const part = await fetchPart(index)
+        if (gen !== flowGen.current) return
+        if (part) loaded.push(part)
+      }
+      if (!loaded.some((part) => part.index === chapterIndex)) {
+        loaded.push({ index: chapterIndex, content: chapter })
+        loaded.sort((a, b) => a.index - b.index)
+      }
+      flowBuilding.current = false
+      flowPartsRef.current = loaded
+      setFlowParts(loaded)
+    })()
+  }, [pageMode, book, chapter, chapterIndex, fetchPart])
+
   // 章节 ±1 预加载
   useEffect(() => {
     if (!book || !chapter) return
@@ -260,15 +403,23 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
   useEffect(() => {
     if (!chapter) return
     let alive = true
-    const sources = chapter.blocks
-      .filter((block): block is Extract<NovelBlock, { type: 'image' }> => block.type === 'image')
-      .map((block) => block.src)
+    const parts =
+      pageMode === 'scroll' && flowParts.length
+        ? flowParts
+        : [{ index: chapterIndex, content: chapter }]
+    const sources = parts.flatMap((part) =>
+      part.content.blocks
+        .filter((block): block is Extract<NovelBlock, { type: 'image' }> => block.type === 'image')
+        .map((block) => block.src)
+    )
     for (const src of sources) {
       if (imageCache.current[src]) continue
       void api.novel
         .image(target.connId, target.path, src)
-        .then((outcome) => {
+        .then(async (outcome) => {
           if (!alive || !outcome.ok) return
+          await decodeImage(outcome.data.dataUrl)
+          if (!alive) return
           const anchor = captureRef.current()
           if (pageMode === 'paging') {
             pendingRef.current = { chapterCharOffset: anchor?.chapterCharOffset ?? 0 }
@@ -281,7 +432,7 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     return () => {
       alive = false
     }
-  }, [chapter, target.connId, target.path, pageMode])
+  }, [chapter, chapterIndex, flowParts, target.connId, target.path, pageMode])
 
   // 视口宽度（窗口缩放 / 侧栏折叠）
   useEffect(() => {
@@ -338,21 +489,56 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     pageOfOffset
   ])
 
-  // 滚动模式：同一字符流纵向连续，恢复时按比例落到目标位置
+  // 滚动模式：把锚点落到「所属章 + 章内比例」对应的位置
   useLayoutEffect(() => {
-    if (!chapter || pageMode !== 'scroll') return
-    const element = scrollRef.current
+    if (pageMode !== 'scroll') return
     setPositioned(true)
-    if (!element) return
+    const element = scrollRef.current
+    if (!element || !chapter) return
     const pending = pendingRef.current
     if (!pending) return
+    const section = element.querySelector<HTMLElement>(`[data-chapter="${chapterIndex}"]`)
+    if (!section) return
     pendingRef.current = null
     const ratio = pending.end
       ? 1
       : Math.max(0, Math.min(1, (pending.chapterCharOffset ?? 0) / Math.max(1, stream.total)))
-    element.scrollTop = ratio * Math.max(0, element.scrollHeight - element.clientHeight)
+    scrollWithinRef.current = ratio
+    element.scrollTop = sectionTop(element, section) + ratio * section.offsetHeight
     setScrollPercent(ratio)
-  }, [chapter, pageMode, stream.total, images, fontSize, lineSpacing, serif])
+  }, [
+    chapter,
+    chapterIndex,
+    pageMode,
+    flowParts,
+    stream.total,
+    images,
+    fontSize,
+    lineSpacing,
+    serif
+  ])
+
+  // 滚动流上方增删章节后，保持当前可见内容不跳动
+  useLayoutEffect(() => {
+    const keep = keepVisible.current
+    keepVisible.current = null
+    if (!keep || pageMode !== 'scroll') return
+    const element = scrollRef.current
+    if (!element) return
+    const section = element.querySelector<HTMLElement>(`[data-chapter="${keep.index}"]`)
+    if (!section) return
+    element.scrollTop = sectionTop(element, section) + keep.offset
+  }, [flowParts, pageMode])
+
+  // 章节很短、渲染流撑不满一屏时继续接下一章
+  useLayoutEffect(() => {
+    if (pageMode !== 'scroll' || !flowParts.length || !book) return
+    const element = scrollRef.current
+    if (!element) return
+    if (flowParts[flowParts.length - 1].index >= book.chapters.length - 1) return
+    if (element.scrollHeight > element.clientHeight + 80) return
+    void growFlow('next')
+  }, [flowParts, pageMode, book, growFlow])
 
   const report = useCallback((): void => {
     const anchor = captureRef.current()
@@ -398,16 +584,51 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     }
   }, [target.connId, target.path, book?.title])
 
+  // 滚动：跟住当前章、更新章内进度，滚到流首 / 流尾自动接章
   useEffect(() => {
     const element = scrollRef.current
     if (!element) return
     const onScroll = (): void => {
-      const range = Math.max(1, element.scrollHeight - element.clientHeight)
-      setScrollPercent(Math.max(0, Math.min(1, element.scrollTop / range)))
+      if (pageMode !== 'scroll') return
+      const parts = flowPartsRef.current
+      if (!parts.length) return
+      const sections = element.querySelectorAll<HTMLElement>('.novel-part')
+      if (!sections.length) return
+      const probe = element.scrollTop + 1
+      let active = sections[0]
+      for (const section of sections) {
+        if (sectionTop(element, section) <= probe) active = section
+        else break
+      }
+      const index = Number(active.dataset.chapter)
+      const ratio = Math.max(
+        0,
+        Math.min(1, (probe - sectionTop(element, active)) / Math.max(1, active.offsetHeight))
+      )
+      scrollWithinRef.current = ratio
+      setScrollPercent((prev) => (Math.abs(prev - ratio) < 0.002 ? prev : ratio))
+      if (Number.isFinite(index) && index !== chapterIndexRef.current) {
+        const part = parts.find((item) => item.index === index)
+        if (part) {
+          chapterIndexRef.current = index
+          setChapterIndex(index)
+          setChapter(part.content)
+        }
+      }
+      const first = parts[0]
+      const last = parts[parts.length - 1]
+      if (
+        last.index < chapters.length - 1 &&
+        element.scrollHeight - element.scrollTop - element.clientHeight < FLOW_EDGE_PX
+      ) {
+        void growFlow('next')
+      } else if (first.index > 0 && element.scrollTop < FLOW_EDGE_PX / 2) {
+        void growFlow('prev')
+      }
     }
-    element.addEventListener('scroll', onScroll)
+    element.addEventListener('scroll', onScroll, { passive: true })
     return () => element.removeEventListener('scroll', onScroll)
-  }, [pageMode, chapter])
+  }, [pageMode, chapters.length, growFlow])
 
   const turn = useCallback(
     (delta: number): void => {
@@ -445,6 +666,42 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     },
     [book, chapterIndex, loadChapter]
   )
+
+  /** 点击画面：隐藏 / 显示工具栏（面板打开时先关面板） */
+  const toggleChrome = useCallback((): void => {
+    if (settingsOpen) {
+      setSettingsOpen(false)
+      return
+    }
+    if (tocOpen) {
+      setTocOpen(false)
+      return
+    }
+    setChromeVisible((visible) => !visible)
+  }, [settingsOpen, tocOpen])
+
+  // 面板打开时必须能看到顶栏，否则没有关闭入口
+  useEffect(() => {
+    if (tocOpen || settingsOpen) setChromeVisible(true)
+  }, [tocOpen, settingsOpen])
+
+  /** 滚轮翻页：滚动阅读模式交还原生滚动，否则翻一页 */
+  const onWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>): void => {
+      if (pageMode === 'scroll') return
+      const now = Date.now()
+      if (now - wheelAt.current < WHEEL_TURN_MS) {
+        event.preventDefault()
+        return
+      }
+      wheelAt.current = now
+      event.preventDefault()
+      turn(event.deltaY > 0 ? 1 : -1)
+    },
+    [pageMode, turn]
+  )
+
+  chapterIndexRef.current = chapterIndex
 
   atEndRef.current =
     chapters.length > 0 &&
@@ -506,15 +763,13 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
 
   const changeFontSize = (delta: number): void => {
     const anchor = captureRef.current()
-    if (anchor && pageMode === 'paging')
-      pendingRef.current = { chapterCharOffset: anchor.chapterCharOffset }
+    if (anchor) pendingRef.current = { chapterCharOffset: anchor.chapterCharOffset }
     void setSetting('reader.fontSize', Math.max(12, Math.min(32, fontSize + delta)))
   }
 
   const changeLineSpacing = (delta: number): void => {
     const anchor = captureRef.current()
-    if (anchor && pageMode === 'paging')
-      pendingRef.current = { chapterCharOffset: anchor.chapterCharOffset }
+    if (anchor) pendingRef.current = { chapterCharOffset: anchor.chapterCharOffset }
     const next = Math.round((lineSpacing + delta) * 10) / 10
     void setSetting('reader.lineSpacing', Math.max(1, Math.min(3, next)))
   }
@@ -551,8 +806,27 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
     '--novel-line': String(lineSpacing)
   } as CSSProperties
 
+  // 滚动模式的章节列表单独缓存：滚动时只更新进度条，不重建正文节点
+  const flowBody = useMemo(
+    () =>
+      flowParts.map((part) => (
+        <section className="novel-part" data-chapter={part.index} key={part.index}>
+          {part.content.title ? (
+            <h2 className="novel-part-title">{part.content.title}</h2>
+          ) : null}
+          {renderBlocks(part.content.blocks, images)}
+        </section>
+      )),
+    [flowParts, images]
+  )
+
   return (
-    <div className={`novel-reader theme-${theme}`} data-mode={pageMode} style={style}>
+    <div
+      className={`novel-reader theme-${theme}`}
+      data-mode={pageMode}
+      data-chrome={chromeVisible ? 'on' : 'off'}
+      style={style}
+    >
       <div className={isMac ? 'novel-topbar mac' : 'novel-topbar'}>
         <button type="button" className="tbtn" title="返回（Esc）" onClick={closeViewer}>
           <Icon name="arrow-left" size={16} />
@@ -569,6 +843,14 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
             {chapterIndex + 1}/{chapters.length} 章
           </span>
         ) : null}
+        <button
+          type="button"
+          className="tbtn"
+          title={pageMode === 'paging' ? '切换到滚动阅读' : '切换到翻页阅读'}
+          onClick={() => changeMode(pageMode === 'paging' ? 'scroll' : 'paging')}
+        >
+          <span className="novel-mode">{pageMode === 'paging' ? '滚动' : '翻页'}</span>
+        </button>
         <button
           type="button"
           className={tocOpen ? 'tbtn on' : 'tbtn'}
@@ -639,7 +921,7 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
           </div>
         ) : null}
 
-        <div className="novel-stage" onClick={() => settingsOpen && setSettingsOpen(false)}>
+        <div className="novel-stage" onClick={toggleChrome} onWheel={onWheel}>
           {pageMode === 'paging' ? (
             <div className="novel-viewport" ref={viewportRef}>
               <div
@@ -657,9 +939,7 @@ export function NovelReader({ target }: { target: ViewerTarget }): JSX.Element {
             </div>
           ) : (
             <div className="novel-scroll" ref={scrollRef}>
-              <div className={serif ? 'novel-flow serif' : 'novel-flow'}>
-                {chapter ? renderBlocks(chapter.blocks, images) : null}
-              </div>
+              <div className={serif ? 'novel-flow serif' : 'novel-flow'}>{flowBody}</div>
             </div>
           )}
           {!chapter && !error ? <div className="viewer-loading">正在打开…</div> : null}

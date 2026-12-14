@@ -16,9 +16,8 @@ import type {
   SortPreference,
   StatResult
 } from '@shared/types'
-import { MEDIA_TYPE_LABEL } from '@shared/constants'
 import { filterEntries, sortEntries } from '@shared/sort'
-import { formatBytes, formatDateTime, formatDuration, formatPercent } from '@shared/format'
+import { formatBytes, formatDateTime, formatPercent } from '@shared/format'
 import { api, errorText } from '../lib/api'
 import { confirmDialog } from '../lib/confirm'
 import { Icon, type IconName } from '../lib/icons'
@@ -72,15 +71,16 @@ function entryIcon(entry: FileEntry): IconName {
   return TYPE_ICON[entry.mediaType] ?? 'file-text'
 }
 
+/** 类型名直接用扩展名（`ext` 已由主进程归一为小写、不含点），无扩展名回落「文件」 */
+function fileTypeLabel(entry: FileEntry): string {
+  if (entry.isDir) return '文件夹'
+  return entry.ext || '文件'
+}
+
+/** 副标题统一为「类型 · 体积 · 修改时间」，列表 / 网格 / 属性共用 */
 function entryCaption(entry: FileEntry): string {
   if (entry.isDir) return '文件夹'
-  const label = MEDIA_TYPE_LABEL[entry.mediaType] ?? '文件'
-  if (entry.mediaType === 'text' && entry.ext === 'txt') return `文本 · ${formatBytes(entry.size)}`
-  // 已探测过的音视频：标题下先给时长，再给体积（§14.3）
-  if (entry.duration && entry.duration > 0) {
-    return `${label} · ${formatDuration(entry.duration)} · ${formatBytes(entry.size)}`
-  }
-  return `${label} · ${formatBytes(entry.size)}`
+  return `${fileTypeLabel(entry)} · ${formatBytes(entry.size)} · ${formatDateTime(entry.modTime)}`
 }
 
 function gridStyle(lines: number): CSSProperties {
@@ -382,13 +382,6 @@ export function BrowsePage(): JSX.Element {
         return
       }
       if (entry.mediaType === 'novel') {
-        // epub 图集（文字少、每章多图）直接进漫画阅读器，与 iOS 分发规则一致
-        if (entry.hint === 'gallery') {
-          if (Date.now() - openGuard.current < 500) return
-          openGuard.current = Date.now()
-          openViewer({ kind: 'comic', connId, path: entry.path })
-          return
-        }
         openViewer({ kind: 'novel', connId, path: entry.path })
         return
       }
@@ -623,6 +616,38 @@ export function BrowsePage(): JSX.Element {
     }
   }
 
+  const removeReadingProgress = async (targets: FileEntry[]): Promise<void> => {
+    if (!connId || targets.length === 0) return
+    const confirmed = await confirmDialog({
+      title: '删除阅读进度',
+      message:
+        targets.length === 1
+          ? `将删除「${targets[0].name}」的阅读进度。\n只清除进度记录，源文件会保留。`
+          : `将删除选中的 ${targets.length} 项阅读进度。\n只清除进度记录，源文件会保留。`,
+      confirmText: '删除',
+      danger: true
+    })
+    if (!confirmed) return
+    const outcome = await api.progress.remove(
+      targets.map((entry) => ({ connId, path: entry.path }))
+    )
+    if (!outcome.ok) {
+      toast(`删除阅读进度失败：${outcome.error.message}`, 'error')
+      return
+    }
+    const cleared = new Set(targets.map((entry) => entry.path))
+    setProgress((current) => {
+      const next = { ...current }
+      for (const path of cleared) delete next[path]
+      return next
+    })
+    toast(
+      outcome.data.removed > 0
+        ? `已删除 ${outcome.data.removed} 项阅读进度`
+        : '这些文件没有阅读进度'
+    )
+  }
+
   const download = async (paths: string[], saveAs = false): Promise<void> => {
     if (!connId || paths.length === 0) return
     const outcome = await api.files.download(connId, paths, saveAs)
@@ -833,6 +858,7 @@ export function BrowsePage(): JSX.Element {
     const multiple = targets.length > 1
     const single = targets.length === 1
     const allFavorited = targets.every((item) => favoritePaths.has(item.path))
+    const progressTargets = targets.filter((item) => progress[item.path])
     return [
       {
         label: multiple ? `已选 ${targets.length} 项 · 多选` : '多选',
@@ -922,6 +948,12 @@ export function BrowsePage(): JSX.Element {
         onClick: () => void openProperties(entry)
       },
       { separator: true },
+      {
+        label: '删除阅读进度',
+        icon: 'clock',
+        disabled: progressTargets.length === 0,
+        onClick: () => void removeReadingProgress(progressTargets)
+      },
       {
         label: '删除',
         icon: 'trash',
@@ -1436,9 +1468,6 @@ export function BrowsePage(): JSX.Element {
                     ) : (
                       <Icon name={entryIcon(entry)} size={34} />
                     )}
-                    {entry.hint === 'comic' ? <span className="badge-kind">漫画</span> : null}
-                    {entry.hint === 'novel' ? <span className="badge-kind">小说</span> : null}
-                    {entry.hint === 'gallery' ? <span className="badge-kind">图集</span> : null}
                     {multiMode ? (
                       <span className={selected ? 'pick-mark on' : 'pick-mark'}>
                         {selected ? <Icon name="check" size={11} /> : null}
@@ -1550,12 +1579,7 @@ export function BrowsePage(): JSX.Element {
                   </div>
                   <div className="meta">
                     <div className="n">{entry.name}</div>
-                    <div className="s">
-                      {entryCaption(entry)}
-                      {entry.hint === 'comic' ? ' · 漫画' : ''}
-                      {entry.hint === 'novel' ? ' · 小说' : ''}
-                      {entry.hint === 'gallery' ? ' · 图集' : ''}
-                    </div>
+                    <div className="s">{entryCaption(entry)}</div>
                   </div>
                   {playing ? <PlayingBars /> : null}
                   {itemProgress && progressStyle === 'bar' ? (
@@ -1763,7 +1787,7 @@ export function BrowsePage(): JSX.Element {
           </div>
           <div className="srow" style={{ padding: '6px 0' }}>
             <span className="lb">类型</span>
-            <span>{entryCaption(properties)}</span>
+            <span>{fileTypeLabel(properties)}</span>
           </div>
           <div className="srow" style={{ padding: '6px 0' }}>
             <span className="lb">大小</span>

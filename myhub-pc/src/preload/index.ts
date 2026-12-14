@@ -166,7 +166,8 @@ const api: MyHubApi = {
   },
   progress: {
     list: () => invoke('progress:list'),
-    remove: (items) => invoke('progress:remove', { items })
+    remove: (items) => invoke('progress:remove', { items }),
+    restore: (rows) => invoke('progress:restore', { rows })
   },
   browser: {
     getState: () => invoke('browser:getState'),

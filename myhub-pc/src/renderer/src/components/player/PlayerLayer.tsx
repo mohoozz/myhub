@@ -352,16 +352,10 @@ export function PlayerLayer(): JSX.Element | null {
             className={session.mediaType === 'audio' ? 'mini-stage audio' : 'mini-stage'}
             ref={miniSlotRef}
           >
-            {session.mediaType === 'audio' ? (
-              <div
-                className="mini-cover"
-                style={
-                  session.coverUrl ? { backgroundImage: `url("${session.coverUrl}")` } : undefined
-                }
-                aria-hidden="true"
-              >
-                {session.coverUrl ? null : <Icon name="music" size={20} />}
-              </div>
+            {/* 预览框只承载画面本身：视频是同一个 <video> 的实时画面，
+                音频只铺封面图；不再叠任何占位图标/按钮（无封面时留不透明底色） */}
+            {session.mediaType === 'audio' && session.coverUrl ? (
+              <img className="mini-cover" src={session.coverUrl} alt="" draggable={false} />
             ) : null}
           </div>
           <div className="mini-meta">

@@ -266,6 +266,8 @@ export interface EpubGallerySample {
 
 const GALLERY_TEXT_LIMIT = 300
 const GALLERY_IMAGE_PAGE_RATIO = 0.6
+/** 图集判定抽样章数：打开与列目录预判共用同一口径 */
+const GALLERY_SAMPLE_PAGES = 5
 
 /**
  * 图集判定（漫画 vs 小说）。
@@ -360,7 +362,7 @@ export async function parseEpub(
 
   // 图集判定：抽样正文，文字极少且图片页占多数 → 更像漫画
   const samples: EpubGallerySample[] = []
-  const sampleCount = Math.min(5, chapters.length)
+  const sampleCount = Math.min(GALLERY_SAMPLE_PAGES, chapters.length)
   for (let index = 0; index < sampleCount; index += 1) {
     const html = await zip.text(chapters[index].href)
     if (!html) continue
@@ -393,7 +395,9 @@ export async function parseEpub(
   return { title: opfTitle(opf), chapters, cover, gallery }
 }
 
-/** 读取 EPUB 章节 XHTML 并转为段落流 */
+/**
+ * 读取 EPUB 章节 XHTML 并转为段落流
+ */
 export async function readEpubChapter(
   adapter: StorageAdapter,
   path: string,

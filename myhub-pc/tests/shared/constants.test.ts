@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extOf, kindHintOf, mediaTypeOf } from '@shared/constants'
+import { extOf, mediaTypeOf } from '@shared/constants'
 
 describe('extOf', () => {
   it('取小写扩展名', () => {
@@ -27,15 +27,5 @@ describe('mediaTypeOf', () => {
 
   it('目录永远是 other', () => {
     expect(mediaTypeOf('Movies', true)).toBe('other')
-  })
-})
-
-describe('kindHintOf', () => {
-  it('漫画 / 小说 / txt 徽标', () => {
-    expect(kindHintOf('a.cbz')).toBe('comic')
-    expect(kindHintOf('a.epub')).toBe('novel')
-    expect(kindHintOf('a.txt')).toBe('novel')
-    expect(kindHintOf('a.jpg')).toBeUndefined()
-    expect(kindHintOf('folder', true)).toBeUndefined()
   })
 })

@@ -6,10 +6,12 @@ import { App } from './App'
 import { PlayerOverlay } from './components/player/PlayerOverlay'
 import { Toasts } from './components/Toasts'
 import { installPressFeedback } from './lib/press-feedback'
+import { installPointerBlur } from './lib/pointer-blur'
 import { installRendererErrorReporting } from './lib/report-errors'
 
 installRendererErrorReporting()
 installPressFeedback()
+installPointerBlur()
 
 const container = document.getElementById('root')
 if (!container) throw new Error('缺少 #root 容器')

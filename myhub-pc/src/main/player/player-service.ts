@@ -315,7 +315,12 @@ class PlayerService {
       const cover = await covers.ensure(connId, image.path, image.size, image.modTime)
       if (cover) return cover.url
     }
-    return undefined
+    // 没有同目录封面图时退回媒体自身的内嵌封面（ID3 / FLAC / m4a），
+    // 与全屏封面、mini 预览、系统媒体信息同源
+    const embedded = await covers.ensure(connId, info.path, info.size, info.modTime, {
+      embeddedAudio: true
+    })
+    return embedded?.url
   }
 
   async open(request: OpenPlayerRequest): Promise<PlayerSession> {

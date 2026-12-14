@@ -7,11 +7,13 @@
  * - 文件指纹变化 → 刷新 fileSize/modTime（封面键随之更新）。
  * 任一处变化统一广播 `evt:progress-changed`，渲染层防抖重取。
  */
-import type { MediaType, ReadingProgressItem } from '@shared/types'
+import type { MediaType, ProgressSnapshot, ReadingProgressItem } from '@shared/types'
 import { database } from '../db/database'
 import {
   deleteProgressRecord,
   recentProgress,
+  restoreProgressSnapshots,
+  snapshotProgressExact,
   updateProgressStat,
   type ProgressRowFull
 } from '../db/records/progress'
@@ -89,17 +91,34 @@ class ReadingService {
     return rows.map((row) => toItem(row, names.get(row.connectionID) ?? '未知连接'))
   }
 
-  /** 删除阅读记录（只清进度，源文件保留） */
-  remove(items: Array<{ connId: string; path: string }>): { removed: number } {
-    if (!database.isOpen()) return { removed: 0 }
+  /** 删除阅读记录（只清进度，源文件保留）；附带被删快照供撤销 */
+  remove(items: Array<{ connId: string; path: string }>): {
+    removed: number
+    snapshot: ProgressSnapshot[]
+  } {
+    if (!database.isOpen()) return { removed: 0, snapshot: [] }
     let removed = 0
+    const snapshot: ProgressSnapshot[] = []
     for (const item of items) {
       if (!item || typeof item.connId !== 'string' || typeof item.path !== 'string') continue
       if (!item.connId || !item.path) continue
-      removed += deleteProgressRecord(database.connection, item.connId, item.path)
+      const rows = snapshotProgressExact(database.connection, item.connId, item.path)
+      const changes = deleteProgressRecord(database.connection, item.connId, item.path)
+      if (changes > 0) {
+        removed += changes
+        snapshot.push(...rows)
+      }
     }
     if (removed > 0) broadcast('evt:progress-changed', {})
-    return { removed }
+    return { removed, snapshot }
+  }
+
+  /** 撤销删除：按原 id / 更新时间回插（同路径已有新进度时丢弃，不覆盖） */
+  restore(rows: ProgressSnapshot[]): { restored: number } {
+    if (!database.isOpen()) return { restored: 0 }
+    const restored = restoreProgressSnapshots(database.connection, rows)
+    if (restored > 0) broadcast('evt:progress-changed', {})
+    return { restored }
   }
 
   private scheduleVerify(rows: ProgressRowFull[]): void {

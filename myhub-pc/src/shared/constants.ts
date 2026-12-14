@@ -124,8 +124,8 @@ export function extOf(name: string): string {
 
 /**
  * 按扩展名判定媒体类型。
- * 注意：`.txt` 归 `text`（PC-210 默认纯文本阅读器），但带 `novel` 徽标，
- * 以便右键「以小说阅读器打开」与类型徽标保持一致。
+ * 注意：`.txt` 归 `text`（PC-210 默认纯文本阅读器），
+ * 右键仍可用「以小说阅读器打开」。
  */
 export function mediaTypeOf(name: string, isDir = false): MediaType {
   if (isDir) return 'other'
@@ -137,16 +137,6 @@ export function mediaTypeOf(name: string, isDir = false): MediaType {
   if (NOVEL_SET.has(ext)) return 'novel'
   if (TEXT_SET.has(ext)) return 'text'
   return 'other'
-}
-
-/** 类型徽标（PC-111「漫画 / 小说 / 图集」） */
-export function kindHintOf(name: string, isDir = false): 'comic' | 'novel' | 'gallery' | undefined {
-  if (isDir) return undefined
-  const mediaType = mediaTypeOf(name)
-  if (mediaType === 'comic') return 'comic'
-  if (mediaType === 'novel') return 'novel'
-  if (extOf(name) === 'txt') return 'novel'
-  return undefined
 }
 
 export const MEDIA_TYPE_LABEL: Record<MediaType, string> = {

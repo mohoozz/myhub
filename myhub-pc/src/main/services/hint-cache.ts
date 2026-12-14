@@ -1,13 +1,12 @@
 /**
- * 目录层类型预判缓存（PC-207 / PC-111）。
+ * 图集判定缓存（PC-207）。
  *
- * epub 图集判定、压缩包内容嗅探在图集打开时才算得出；结果按「连接+路径+指纹」
- * 落盘，浏览页下次列目录即可直接显示「漫画 / 图集」徽标，无需再次扫描。
+ * epub / 压缩包是图集还是漫画，只有打开时才算得出来；结果按「连接+路径+指纹」
+ * 落盘，漫画阅读器下次打开同一文件即可复用判定，无需再次扫描。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ComicHintKind } from '@shared/comic'
-import type { EntryHint, FileEntry } from '@shared/types'
 import { getAppPaths } from '../app/paths'
 
 interface HintRecord {
@@ -19,13 +18,6 @@ interface HintRecord {
 
 const LIMIT = 4000
 const DEBOUNCE_MS = 800
-
-function hintOfKind(kind: ComicHintKind): EntryHint | undefined {
-  if (kind === 'comic') return 'comic'
-  if (kind === 'gallery') return 'gallery'
-  if (kind === 'novel') return 'novel'
-  return undefined
-}
 
 class HintCache {
   private map: Record<string, HintRecord> | null = null
@@ -72,23 +64,6 @@ class HintCache {
         .forEach((key) => delete map[key])
     }
     this.scheduleFlush()
-  }
-
-  /** 把缓存徽标合并到目录项上（指纹不匹配则忽略） */
-  apply(connId: string, entries: FileEntry[]): FileEntry[] {
-    const map = this.load()
-    if (Object.keys(map).length === 0) return entries
-    let changed = false
-    const next = entries.map((entry) => {
-      const record = map[this.key(connId, entry.path)]
-      if (!record) return entry
-      if (record.size !== entry.size || record.modTime !== entry.modTime) return entry
-      const hint = hintOfKind(record.kind)
-      if (hint === entry.hint) return entry
-      changed = true
-      return hint ? { ...entry, hint } : { ...entry, hint: undefined }
-    })
-    return changed ? next : entries
   }
 
   private scheduleFlush(): void {

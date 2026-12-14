@@ -50,6 +50,7 @@ import type {
   ImagePreview,
   LogEntry,
   MediaType,
+  ProgressSnapshot,
   ReadingProgressItem,
   SecurityStatus,
   SortPreference,
@@ -377,10 +378,15 @@ export interface IpcRequests {
 
   /** 「正在阅读」列表（PC-209）：指纹来自库内行，无需先 stat */
   'progress:list': { req: void; res: ReadingProgressItem[] }
-  /** 删除阅读记录（只清进度，不动源文件） */
+  /** 删除阅读记录（只清进度，不动源文件）；返回被删快照供撤销 */
   'progress:remove': {
     req: { items: Array<{ connId: string; path: string }> }
-    res: { removed: number }
+    res: { removed: number; snapshot: ProgressSnapshot[] }
+  }
+  /** 撤销删除：按快照回插阅读记录 */
+  'progress:restore': {
+    req: { rows: ProgressSnapshot[] }
+    res: { restored: number }
   }
 
   'browser:getState': { req: void; res: BrowserState }
@@ -617,6 +623,7 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'favorites:remove',
   'progress:list',
   'progress:remove',
+  'progress:restore',
   'browser:getState',
   'browser:newTab',
   'browser:closeTab',
@@ -888,7 +895,10 @@ export interface MyHubApi {
   }
   progress: {
     list(): Promise<IpcOutcome<ReadingProgressItem[]>>
-    remove(items: Array<{ connId: string; path: string }>): Promise<IpcOutcome<{ removed: number }>>
+    remove(
+      items: Array<{ connId: string; path: string }>
+    ): Promise<IpcOutcome<{ removed: number; snapshot: ProgressSnapshot[] }>>
+    restore(rows: ProgressSnapshot[]): Promise<IpcOutcome<{ restored: number }>>
   }
   browser: {
     getState(): Promise<IpcOutcome<BrowserState>>

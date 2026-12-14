@@ -28,6 +28,11 @@ interface MemoryEntry {
   at: number
 }
 
+/** 封面生成选项：`embeddedAudio` 只在播放页为音频按需抽取内嵌封面，浏览页不触发 */
+export interface CoverOptions {
+  embeddedAudio?: boolean
+}
+
 function hashOf(connId: string, path: string, size: number, modTime: number): string {
   return createHash('sha1').update(`${connId}|${path}|${size}|${modTime}`).digest('hex')
 }
@@ -120,9 +125,12 @@ class CoverService {
     connId: string,
     path: string,
     size: number,
-    modTime: number
+    modTime: number,
+    options: CoverOptions = {}
   ): Promise<CoverResult | null> {
-    const key = hashOf(connId, path, size, modTime)
+    // 音频内嵌封面走独立的缓存键：浏览页可能已为同一文件请求过「无封面」并进入冷却，
+    // 复用同一个键会让播放页的抽取永远拿不到机会
+    const key = hashOf(connId, path, size, modTime) + (options.embeddedAudio ? '-audio' : '')
     const cached = this.memory.get(key)
     if (cached) return { url: cached.url }
 
@@ -149,7 +157,7 @@ class CoverService {
         // 硬超时同时级联中止：超时后 abort 掉读流/ffmpeg，避免挂死任务继续占带宽与句柄
         const controller = new AbortController()
         const outcome = await withHardTimeout(
-          this.generate(connId, path, key, controller.signal),
+          this.generate(connId, path, key, controller.signal, options),
           COVER_TIMEOUT_MS,
           () => {
             controller.abort()
@@ -194,7 +202,8 @@ class CoverService {
     connId: string,
     path: string,
     key: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    options: CoverOptions
   ): Promise<CoverResult | null> {
     const connection = connections.require(connId)
     const adapter = connections.factory.get(connection)
@@ -224,6 +233,13 @@ class CoverService {
         cacheManager.scheduleEnforce('thumbnails')
         return { url: `app://cover/${key}.${ext}` }
       }
+    }
+
+    // 音频内嵌封面（ID3 APIC / FLAC PICTURE / m4a covr）：交给 ffmpeg 抽图，
+    // 无内嵌图时 ffmpeg 报错，按「无封面」处理
+    if (info.mediaType === 'audio' && options.embeddedAudio && connection.type === 'local') {
+      const embedded = await this.extractEmbeddedAudioArt(connection, path, key, signal)
+      if (embedded) return embedded
     }
 
     // ffmpeg 首帧抽图（仅本地连接可交给 ffmpeg 直接读取）
@@ -260,6 +276,41 @@ class CoverService {
       if (!existsSync(output)) return null
       cacheManager.scheduleEnforce('thumbnails')
       return { url: `app://cover/${key}.jpg` }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 音频内嵌封面（ID3 APIC / FLAC PICTURE / m4a covr）：让 ffmpeg 解码「附加图片」流。
+   * - 不能带 `-ss 0`：附带图片只有起始那一个包，输入定位会把整帧丢掉（输出空文件）；
+   * - 统一输出 png：封面常见 rgb24，mjpeg 编码器会以「Non full-range YUV」直接失败。
+   */
+  private async extractEmbeddedAudioArt(
+    connection: Connection,
+    path: string,
+    key: string,
+    signal: AbortSignal
+  ): Promise<CoverResult | null> {
+    if (!('path' in connection.config)) return null
+    const binary = ffmpegPath()
+    if (!binary) return null
+    const input = resolve(connection.config.path, ...segmentsOf(path))
+    const output = join(getAppPaths().thumbnailsDir, `${key}.png`)
+    try {
+      await execFileAsync(
+        binary,
+        ['-y', '-i', input, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=320:-2', output],
+        {
+          timeout: FRAME_TIMEOUT_MS,
+          windowsHide: true,
+          maxBuffer: 4 * 1024 * 1024,
+          signal
+        }
+      )
+      if (!existsSync(output)) return null
+      cacheManager.scheduleEnforce('thumbnails')
+      return { url: `app://cover/${key}.png` }
     } catch {
       return null
     }

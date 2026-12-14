@@ -732,6 +732,13 @@ button {
   place-items: center;
 }
 
+/* 列表行之间留缝：整行背景即进度条，相邻两行的圆角填充 / 选中描边不再贴在一起 */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .list .lrow {
   display: flex;
   align-items: center;
@@ -2182,6 +2189,12 @@ button:disabled.pressed,
   font-size: 12px;
 }
 
+/* 与 .fld select 一致：用边框表示聚焦，不叠全局 :focus-visible 描边 */
+.picker-select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
 .picker-path {
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -3083,16 +3096,6 @@ button:disabled.pressed,
   opacity: 0;
 }
 
-.player-layer.mini.audio .mini-stage::before {
-  content: '♪';
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 20px;
-  color: rgba(255, 255, 255, 0.75);
-}
-
 .mini-meta {
   flex: 1;
   min-width: 0;
@@ -3224,7 +3227,7 @@ html.player-overlay #root {
   background: transparent;
 }
 
-/* mini 音频：封面圆形占位（无封面时用主题色底 + 音符，不透明） */
+/* mini 音频：封面直接铺满预览框；无封面时只保留不透明底色，不叠任何图标/按钮 */
 .mini-stage.audio {
   background: var(--surface-2, #1c1c1e);
   display: grid;
@@ -3236,15 +3239,14 @@ html.player-overlay #root {
 }
 
 .mini-cover {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background-color: rgba(255, 255, 255, 0.1);
-  background-size: cover;
-  background-position: center;
-  display: grid;
-  place-items: center;
-  color: #fff;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  display: block;
+  object-fit: cover;
+  object-position: center;
 }
 
 .p-error-detail {
@@ -3291,6 +3293,21 @@ html.player-overlay #root {
 .novel-reader.theme-sepia {
   background: #f4ecd8;
   color: #5b4636;
+}
+
+/* 点击画面切换工具栏显隐：只淡出、保留占位，避免分页重新测量导致跳页 */
+.novel-topbar,
+.novel-bottombar,
+.novel-banner {
+  transition: opacity 180ms ease;
+}
+
+.novel-reader[data-chrome='off'] .novel-topbar,
+.novel-reader[data-chrome='off'] .novel-banner,
+.novel-reader[data-chrome='off'] .novel-bottombar {
+  opacity: 0;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
 }
 
 .novel-topbar {
@@ -3367,6 +3384,12 @@ html.player-overlay #root {
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: -0.3px;
+}
+
+.novel-mode {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
 }
 
 .novel-banner {
@@ -3466,6 +3489,28 @@ html.player-overlay #root {
   break-inside: avoid;
 }
 
+/* 滚动阅读：相邻章接在同一条流里，用标题与分隔线标出章节边界 */
+.novel-part + .novel-part {
+  margin-top: 26px;
+  padding-top: 24px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.novel-reader.theme-night .novel-part + .novel-part {
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
+.novel-reader.theme-sepia .novel-part + .novel-part {
+  border-top-color: rgba(91, 70, 54, 0.16);
+}
+
+.novel-part-title {
+  margin: 0 0 1em;
+  font-size: 1.28em;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
 .novel-img {
   display: block;
   max-width: 100%;
@@ -3473,6 +3518,11 @@ html.player-overlay #root {
   margin: 0.9em auto;
   border-radius: 4px;
   break-inside: avoid;
+}
+
+/* 分页模式下整页插图高于栏高时会被整体推到下一栏，首屏只剩空白；按栏高收敛到一栏内 */
+.novel-columns .novel-img {
+  max-height: calc(100% - 1.8em - 2px);
 }
 
 .novel-img-placeholder {
@@ -3796,6 +3846,34 @@ html.player-overlay #root {
 
 .comic-reader[data-mode='webtoon'] {
   background: #060607;
+}
+
+/* 点击画面切换工具栏显隐 */
+.comic-topbar,
+.comic-capsule,
+.comic-chips,
+.comic-nextbar {
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.comic-reader[data-chrome='off'] .comic-topbar,
+.comic-reader[data-chrome='off'] .comic-nextbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.comic-reader[data-chrome='off'] .comic-capsule {
+  opacity: 0;
+  transform: translate(-50%, 14px);
+  pointer-events: none;
+}
+
+.comic-reader[data-chrome='off'] .comic-chips {
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
 }
 
 .comic-topbar {
@@ -4444,16 +4522,6 @@ html.player-overlay #root {
 .reading-card.finished .cname,
 .reading-row.finished .n {
   color: var(--primary);
-}
-
-.reading-more {
-  opacity: 0;
-  transition: opacity 0.14s ease;
-}
-
-.reading-row:hover .reading-more,
-.reading-row.sel .reading-more {
-  opacity: 1;
 }
 
 .reading-row .s {

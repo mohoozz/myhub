@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from 'react'
-import type { ReadingProgressItem } from '@shared/types'
+import type { ProgressSnapshot, ReadingProgressItem } from '@shared/types'
 import { MEDIA_TYPE_LABEL } from '@shared/constants'
 import {
   formatBytes,
@@ -213,18 +213,22 @@ export function ReadingPage(): JSX.Element {
     open(item)
   }
 
+  const undoRemoveRecords = async (snapshot: ProgressSnapshot[]): Promise<void> => {
+    const outcome = await api.progress.restore(snapshot)
+    if (!outcome.ok) {
+      toast(`撤销失败：${outcome.error.message}`, 'error')
+      return
+    }
+    await refreshReading()
+    toast(
+      outcome.data.restored > 0
+        ? `已恢复 ${outcome.data.restored} 条阅读记录`
+        : '这些阅读记录已存在'
+    )
+  }
+
   const removeRecords = async (targets: ReadingProgressItem[]): Promise<void> => {
     if (targets.length === 0) return
-    const confirmed = await confirmDialog({
-      title: '删除阅读记录',
-      message:
-        targets.length === 1
-          ? `将删除「${titleOf(targets[0])}」的阅读记录。\n只清除进度，源文件会保留。`
-          : `将删除选中的 ${targets.length} 条阅读记录。\n只清除进度，源文件会保留。`,
-      confirmText: '删除',
-      danger: true
-    })
-    if (!confirmed) return
     const outcome = await api.progress.remove(
       targets.map((item) => ({ connId: item.connectionID, path: item.filePath }))
     )
@@ -234,7 +238,12 @@ export function ReadingPage(): JSX.Element {
     }
     exitMulti()
     await refreshReading()
-    toast(`已删除 ${outcome.data.removed} 条阅读记录`)
+    const snapshot = outcome.data.snapshot
+    toast(
+      `已删除 ${outcome.data.removed} 条阅读记录`,
+      'info',
+      snapshot.length > 0 ? { label: '撤销', run: () => void undoRemoveRecords(snapshot) } : undefined
+    )
   }
 
   const removeSources = async (targets: ReadingProgressItem[]): Promise<void> => {
@@ -391,7 +400,6 @@ export function ReadingPage(): JSX.Element {
                 >
                   <div className="cover">
                     {renderCover(item, 34)}
-                    <span className="badge-kind">{MEDIA_TYPE_LABEL[item.mediaType] ?? '文件'}</span>
                     {playing ? (
                       <span className="play-badge">
                         <PlayingBars />
@@ -462,7 +470,6 @@ export function ReadingPage(): JSX.Element {
                   <div className="meta">
                     <div className="n">{titleOf(item)}</div>
                     <div className="s">
-                      <span className="netchip">{MEDIA_TYPE_LABEL[item.mediaType] ?? '文件'}</span>
                       <span>
                         {item.connectionName} · {formatRelativeTime(item.updatedAt)}
                       </span>
@@ -477,18 +484,6 @@ export function ReadingPage(): JSX.Element {
                     </span>
                   </div>
                   {playing ? <PlayingBars /> : null}
-                  <button
-                    type="button"
-                    className="tbtn reading-more"
-                    title="更多操作"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      const rect = event.currentTarget.getBoundingClientRect()
-                      openMenu(item, rect.left, rect.bottom + 4)
-                    }}
-                  >
-                    <Icon name="more" size={16} />
-                  </button>
                 </div>
               )
             })}

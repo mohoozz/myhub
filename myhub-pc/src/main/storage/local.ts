@@ -5,7 +5,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { LocalConfig, FileEntry, StatResult } from '@shared/types'
-import { extOf, kindHintOf, mediaTypeOf } from '@shared/constants'
+import { extOf, mediaTypeOf } from '@shared/constants'
 import type { ReadRangeOptions, StorageAdapter, TestResult, WriteSource } from './types'
 import { StorageError, mapFsError } from './errors'
 import { fileNameOf, normalizeVirtualPath, segmentsOf } from './path'
@@ -207,8 +207,7 @@ export function toEntry(
   modTime: number
 ): FileEntry {
   const ext = isDir ? '' : extOf(name)
-  const hint = kindHintOf(name, isDir)
-  const entry: FileEntry = {
+  return {
     name,
     path,
     isDir,
@@ -217,6 +216,4 @@ export function toEntry(
     ext,
     mediaType: mediaTypeOf(name, isDir)
   }
-  if (hint) entry.hint = hint
-  return entry
 }

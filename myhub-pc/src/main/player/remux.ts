@@ -67,6 +67,11 @@ export function buildRemuxArgs(options: RemuxOptions): string[] {
     '-dn',
     '-f',
     'mp4',
+    // 管道输出不可回写：纯音频只在 EOF 才切分片，单分片 moof 过大时
+    // ffmpeg 会把 moof 尺寸写成 0（Chromium 解码报错）。按 1s 定期切片，
+    // 同时让首个可播分片尽快到达。
+    '-frag_duration',
+    '1000000',
     '-movflags',
     'frag_keyframe+empty_moov+default_base_moof',
     '-flush_packets',

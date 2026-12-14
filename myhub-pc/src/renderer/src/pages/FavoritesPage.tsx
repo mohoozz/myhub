@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { FavoriteItem, TrashEntry } from '@shared/types'
-import { MEDIA_TYPE_LABEL } from '@shared/constants'
 import { formatBytes, formatDuration } from '@shared/format'
 import { api, errorText } from '../lib/api'
 import { confirmDialog } from '../lib/confirm'
@@ -28,12 +27,11 @@ function iconOf(item: FavoriteItem): IconName {
 
 function captionOf(item: FavoriteItem): string {
   if (item.isDir) return '文件夹'
-  const label = MEDIA_TYPE_LABEL[item.mediaType] ?? '文件'
   // 已探测过的音视频：先给时长，再给体积（§14.3）
   if (item.duration && item.duration > 0) {
-    return `${label} · ${formatDuration(item.duration)} · ${formatBytes(item.size)}`
+    return `${formatDuration(item.duration)} · ${formatBytes(item.size)}`
   }
-  return `${label} · ${formatBytes(item.size)}`
+  return formatBytes(item.size)
 }
 
 /** 收藏页（PC-107）：网格 / 列表、封面同源、点击进入与定位原路径 */
