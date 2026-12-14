@@ -64,6 +64,21 @@ win:
       arch:
         - x64
   artifactName: MyHub-${version}-${arch}-setup.${ext}
+  # 只随包保留界面语言与 Electron 回退语言，其余 locale pak 裁掉（省约 48 MB）
+  electronLanguages:
+    - zh-CN
+    - en-US
+  # better-sqlite3 运行时只用 lib + prebuilds/win32-x64.node；裁掉 C 源码、构建目录与其它平台预编译库。
+  # 注意：win.files 会覆盖根级 files，必须重复列出 out/**/* 与 package.json，否则会退回打包整个项目。
+  files:
+    - out/**/*
+    - package.json
+    - '!**/node_modules/better-sqlite3/deps/**'
+    - '!**/node_modules/better-sqlite3/src/**'
+    - '!**/node_modules/better-sqlite3/build/**'
+    - '!**/node_modules/better-sqlite3/prebuilds/darwin-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/linux*'
+    - '!**/node_modules/better-sqlite3/prebuilds/win32-arm64.node'
   # 代码签名：配置 CSC_LINK + CSC_KEY_PASSWORD（EV/OV 证书 pfx）后 electron-builder 自动签名，
   # 并用 RFC3161 时间戳降低 SmartScreen 告警；未配置时构建产物不签名。
   # electron-builder 26 起这些签名参数收敛到 signtoolOptions 下，放到 win 顶层会配置校验失败。

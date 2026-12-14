@@ -2,19 +2,19 @@
 /**
  * 生成随包许可产物（PC-607）：
  *   resources/licenses/
- *     LICENSES.chromium.html   Electron / Chromium 全文（关于页可直接打开）
- *     LICENSE.electron.txt     Electron 自身许可
  *     NPM-LICENSES.txt         npm 依赖许可全文合并（含包名 / 版本 / 许可证标识）
  *     FFMPEG-MPV-NOTICE.md     ffmpeg / mpv 的 LGPL 说明与可替换位置
+ *   Electron / Chromium 全文由 electron-builder 放在可执行文件同级（已保留，关于页会直接枚举）。
+ *   这里不再复制第 2 份，避免包内重复携带 5.7 MB 的 LICENSES.chromium.html。
  *
  * 用法：node scripts/build-licenses.mjs（打包前自动执行）
  */
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync
 } from 'node:fs'
@@ -26,15 +26,9 @@ const OUT = join(ROOT, 'resources', 'licenses')
 const LICENSE_FILE = /^(licen[cs]e|copying|copyright|notice)(\..*)?$/i
 
 mkdirSync(OUT, { recursive: true })
-
-copyIfExists(
-  join(ROOT, 'node_modules', 'electron', 'dist', 'LICENSES.chromium.html'),
-  join(OUT, 'LICENSES.chromium.html')
-)
-copyIfExists(
-  join(ROOT, 'node_modules', 'electron', 'dist', 'LICENSE'),
-  join(OUT, 'LICENSE.electron.txt')
-)
+// 清理旧版本遗留的 Electron 许可副本（现由可执行文件同级保留单份）
+rmSync(join(OUT, 'LICENSES.chromium.html'), { force: true })
+rmSync(join(OUT, 'LICENSE.electron.txt'), { force: true })
 
 const packages = new Map()
 scan(join(ROOT, 'node_modules'), packages)
@@ -66,8 +60,8 @@ writeFileSync(
     'MyHub 只分发 **LGPL** 构建的 ffmpeg / ffprobe / mpv，且不含 libx264 / libx265 等 GPL 编码器，',
     '因此不提供视频转码功能。',
     '',
-    '- 二进制位于 `resources/bin/<platform>-<arch>/`，是**可替换的独立文件**，不进入 asar；',
-    '- 替换方式：用同平台的 LGPL 构建覆盖同名文件后重新运行 `npm run licenses` 与 `npm run package`；',
+    '- 二进制位于 `resources/bin/<platform>-<arch>/`（含 ffmpeg / ffprobe 及其依赖的 av*.dll），是**可替换的独立文件**，不进入 asar；',
+    '- 替换方式：用同平台的 LGPL 共享构建整体覆盖该目录同名文件后重新运行 `npm run licenses` 与 `npm run package`；',
     '- ffmpeg 源码与 LGPL 全文：https://ffmpeg.org/legal.html 、https://www.gnu.org/licenses/lgpl-3.0.html',
     '- mpv 源码与许可：https://github.com/mpv-player/mpv',
     ''
@@ -79,14 +73,6 @@ const missing = Array.from(packages.values()).filter((info) => !info.text).lengt
 console.log(
   `[licenses] ✓ 已生成 ${OUT}（依赖 ${packages.size} 个，其中 ${missing} 个未附带许可文件）`
 )
-
-function copyIfExists(from, to) {
-  if (!existsSync(from)) {
-    console.warn(`[licenses] ! 缺少 ${from}，已跳过`)
-    return
-  }
-  copyFileSync(from, to)
-}
 
 function scan(dir, packages) {
   let entries
