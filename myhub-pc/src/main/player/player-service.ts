@@ -31,6 +31,7 @@ import { database } from '../db/database'
 import { readPlayerProgress, writePlayerProgress } from '../db/records/player'
 import { connections } from '../services/connection-service'
 import { covers } from '../services/cover-service'
+import { directories } from '../services/directory-service'
 import { images } from '../services/image-service'
 import { getAppPaths } from '../app/paths'
 import { normalizeVirtualPath, parentPath, fileNameOf, extensionOf } from '../storage/path'
@@ -159,25 +160,27 @@ class PlayerService {
   }
 
   /**
-   * `player.preloadSeconds` → 前向预读分片数（0 = 关闭预取）。
-   * 码率优先取容器级，其次音视频流之和，最后按文件大小 / 时长估算；
-   * 全都未知时返回 null，沿用 reader 默认窗口。
+   * 码率估算（bps）：容器级优先，其次音视频流之和，最后按文件大小 / 时长推算。
+   * 全都未知时返回 0——秒数无法换算成字节偏移。
    */
-  private prefetchSegmentsOf(probe: MediaProbe, size: number): number | null {
-    const seconds = settings.get('player.preloadSeconds')
-    if (!(seconds > 0)) return 0
+  private bitrateOf(probe: MediaProbe, size: number): number {
     const streamBits = [...probe.video, ...probe.audio].reduce(
       (sum, stream) => sum + (stream.bitrate ?? 0),
       0
     )
-    const bitsPerSecond =
-      probe.bitrate && probe.bitrate > 0
-        ? probe.bitrate
-        : streamBits > 0
-          ? streamBits
-          : probe.duration > 0 && size > 0
-            ? (size * 8) / probe.duration
-            : 0
+    if (probe.bitrate && probe.bitrate > 0) return probe.bitrate
+    if (streamBits > 0) return streamBits
+    return probe.duration > 0 && size > 0 ? (size * 8) / probe.duration : 0
+  }
+
+  /**
+   * `player.preloadSeconds` → 前向预读分片数（0 = 关闭预取）。
+   * 码率未知时返回 null，沿用 reader 默认窗口。
+   */
+  private prefetchSegmentsOf(probe: MediaProbe, size: number): number | null {
+    const seconds = settings.get('player.preloadSeconds')
+    if (!(seconds > 0)) return 0
+    const bitsPerSecond = this.bitrateOf(probe, size)
     if (!(bitsPerSecond > 0)) return null
     const bytes = (seconds * bitsPerSecond) / 8
     return Math.max(1, Math.min(32, Math.ceil(bytes / SEGMENT_SIZE)))
@@ -241,7 +244,9 @@ class PlayerService {
 
   private async listEntries(connId: string, dir: string): Promise<FileEntry[]> {
     try {
-      return await connections.factory.get(connections.require(connId)).list(dir)
+      // 走目录服务：过期缓存也立即返回、网络刷新转后台，起播不再为父目录 PROPFIND 等待
+      const listing = await directories.list(connId, dir)
+      return listing.entries
     } catch (error) {
       logger.debug(
         'player',
@@ -459,8 +464,6 @@ class PlayerService {
     const title = titleParts.length > 0 ? titleParts.join(' - ') : baseName
     const subtitleTracks = this.buildSubtitleTracks(probe, entries, info.name)
     const next = this.nextItemOf(connId, path, mediaType, entries)
-    const coverUrl =
-      mediaType === 'audio' && !offline ? await this.coverOf(connId, info, entries) : undefined
 
     const engine: PlayerEngineKind = tier === 'A' ? 'html5' : tier === 'B' ? 'remux' : 'mpv'
 
@@ -481,7 +484,6 @@ class PlayerService {
       startAt,
       title,
       ...(titleParts.length > 0 && author ? { author } : {}),
-      ...(coverUrl ? { coverUrl } : {}),
       probe,
       audioTracks,
       subtitleTracks,
@@ -516,9 +518,10 @@ class PlayerService {
     }
 
     this.current = context
-    if (tier === 'A') {
-      const bitrate = probe.bitrate && probe.bitrate > 0 ? probe.bitrate : 2_000_000
-      reader.warmup(Math.floor((startAt * bitrate) / 8))
+    // 起播点（含历史进度）的分片先铺路：A/B/C 共用同一条读流，字节定向预取对谁都有效
+    const bitsPerSecond = this.bitrateOf(probe, info.size)
+    if (bitsPerSecond > 0 || startAt === 0) {
+      reader.warmup(bitsPerSecond > 0 ? Math.floor((startAt * bitsPerSecond) / 8) : 0)
     }
     if (tier === 'C') {
       try {
@@ -544,6 +547,21 @@ class PlayerService {
       'player',
       `开始播放 ${info.name}（tier=${tier}, ${probe.source}, ${Math.round(info.size / MB)}MB）`
     )
+    // 封面移出关键路径：会话已可起播，封面拿到后再补推一次会话（同一 id，渲染层只换数据）
+    if (mediaType === 'audio' && !offline) {
+      void this.coverOf(connId, info, entries)
+        .then((coverUrl) => {
+          if (!coverUrl || this.current !== context) return
+          context.session.coverUrl = coverUrl
+          broadcast('evt:player-session', context.session)
+        })
+        .catch((error: unknown) =>
+          logger.debug(
+            'player',
+            `封面补取失败：${error instanceof Error ? error.message : String(error)}`
+          )
+        )
+    }
     return session
   }
 

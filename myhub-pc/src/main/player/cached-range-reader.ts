@@ -198,10 +198,13 @@ export class CachedRangeReader {
     return Math.ceil(this.size / this.segmentSize)
   }
 
-  /** 从 start 预取到 start + seconds 对应的分片（精准续播时提前铺路） */
+  /**
+   * 起播点铺路：从 `byteOffset` 对应分片（再回退一个分片）开始前向预取。
+   * 解码器 seek 常落到上一分片尾部（帧边界回溯），回退一片可省一次网络等待。
+   */
   warmup(byteOffset: number): void {
     const index = segmentIndexOf(byteOffset, this.segmentSize)
-    this.enqueuePrefetch(index)
+    this.enqueuePrefetch(Math.max(0, index - 1))
   }
 
   /**
