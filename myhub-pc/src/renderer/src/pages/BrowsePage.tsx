@@ -229,6 +229,31 @@ export function BrowsePage(): JSX.Element {
     return unsubscribe
   }, [connId, dir, commitListing])
 
+  // 播放进度上报 / 阅读记录增删改后刷新当前目录的进度指示（与「正在阅读」页同源）
+  useEffect(() => {
+    if (!connId) return
+    let timer: number | null = null
+    const refreshProgress = (): void => {
+      timer = null
+      const current = listingRef.current
+      if (!current || current.connId !== connId || current.dir !== dir) return
+      void api.files.progress(connId, dir).then((outcome) => {
+        const latest = listingRef.current
+        if (outcome.ok && latest?.connId === connId && latest.dir === dir) {
+          setProgress(outcome.data)
+        }
+      })
+    }
+    const unsubscribe = api.on('evt:progress-changed', (change) => {
+      if (change.connId && change.connId !== connId) return
+      if (timer === null) timer = window.setTimeout(refreshProgress, 260)
+    })
+    return () => {
+      unsubscribe()
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [connId, dir])
+
   // 重复点击导航项 → 回到起始页（连接源列表）
   useEffect(() => {
     if (resetToken === 0) return
