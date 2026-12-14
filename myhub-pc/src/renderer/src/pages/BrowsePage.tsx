@@ -13,6 +13,7 @@ import type {
   ConnectionView,
   DirListing,
   FileEntry,
+  ProgressSnapshot,
   SortPreference,
   StatResult
 } from '@shared/types'
@@ -616,18 +617,26 @@ export function BrowsePage(): JSX.Element {
     }
   }
 
+  const undoRemoveReadingProgress = async (snapshot: ProgressSnapshot[]): Promise<void> => {
+    const outcome = await api.progress.restore(snapshot)
+    if (!outcome.ok) {
+      toast(`撤销失败：${outcome.error.message}`, 'error')
+      return
+    }
+    const current = listingRef.current
+    if (current) {
+      const progressOutcome = await api.files.progress(current.connId, current.dir)
+      if (progressOutcome.ok) setProgress(progressOutcome.data)
+    }
+    toast(
+      outcome.data.restored > 0
+        ? `已恢复 ${outcome.data.restored} 条阅读记录`
+        : '这些阅读记录已存在'
+    )
+  }
+
   const removeReadingProgress = async (targets: FileEntry[]): Promise<void> => {
     if (!connId || targets.length === 0) return
-    const confirmed = await confirmDialog({
-      title: '删除阅读进度',
-      message:
-        targets.length === 1
-          ? `将删除「${targets[0].name}」的阅读进度。\n只清除进度记录，源文件会保留。`
-          : `将删除选中的 ${targets.length} 项阅读进度。\n只清除进度记录，源文件会保留。`,
-      confirmText: '删除',
-      danger: true
-    })
-    if (!confirmed) return
     const outcome = await api.progress.remove(
       targets.map((entry) => ({ connId, path: entry.path }))
     )
@@ -641,10 +650,15 @@ export function BrowsePage(): JSX.Element {
       for (const path of cleared) delete next[path]
       return next
     })
+    const snapshot = outcome.data.snapshot
     toast(
       outcome.data.removed > 0
-        ? `已删除 ${outcome.data.removed} 项阅读进度`
-        : '这些文件没有阅读进度'
+        ? `已删除 ${outcome.data.removed} 条阅读记录`
+        : '这些文件没有阅读进度',
+      'info',
+      snapshot.length > 0
+        ? { label: '撤销', run: () => void undoRemoveReadingProgress(snapshot) }
+        : undefined
     )
   }
 

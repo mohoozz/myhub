@@ -876,7 +876,9 @@ class PlayerService {
       context.session.startAt = resumeAt
       changed = true
     }
-    if (context.session.tier === 'B') {
+    // Tier B 的 remuxUrl 带 `start=`（当前进度），只要进度变化就会与旧 URL 不同；
+    // 代理没重建时绝不能刷新地址，否则每次窗口聚焦都会重载流、卡顿并回退进度。
+    if (context.session.tier === 'B' && context.probeUrl !== freshProbeUrl) {
       const remuxUrl = this.remuxUrlOf(context, resumeAt, context.session.audioTrack)
       if (remuxUrl !== context.session.remuxUrl) {
         context.session.remuxUrl = remuxUrl
