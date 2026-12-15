@@ -217,6 +217,8 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
         ]
           .filter(Boolean)
           .join(' ')}
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
       >
         <PButton icon="x" label="退出播放" onClick={() => void usePlayer.getState().close()} />
         <span className="ttl" title={session.name}>
@@ -323,7 +325,11 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
         />
       </div>
 
-      <div className={chromeVisible && !locked ? 'p-bottom' : 'p-bottom hidden'}>
+      <div
+        className={chromeVisible && !locked ? 'p-bottom' : 'p-bottom hidden'}
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
         <div
           className="p-track"
           ref={trackRef}

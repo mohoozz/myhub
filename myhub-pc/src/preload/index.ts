@@ -25,6 +25,7 @@ const api: MyHubApi = {
     getInfo: () => invoke('app:getInfo'),
     closeWindow: () => invoke('app:closeWindow'),
     minimizeWindow: () => invoke('app:minimizeWindow'),
+    minimizeToTray: () => invoke('app:minimizeToTray'),
     toggleMaximizeWindow: () => invoke('app:toggleMaximizeWindow'),
     windowState: () => invoke('app:windowState'),
     pathForFile: (file) =>

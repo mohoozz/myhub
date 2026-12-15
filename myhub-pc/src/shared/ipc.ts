@@ -155,6 +155,8 @@ export interface IpcRequests {
   'app:closeWindow': { req: void; res: void }
   /** 自绘窗口按钮：最小化 / 最大化切换 / 查询最大化状态 */
   'app:minimizeWindow': { req: void; res: void }
+  /** 隐藏到系统托盘（后台继续播放，托盘图标点击恢复） */
+  'app:minimizeToTray': { req: void; res: void }
   'app:toggleMaximizeWindow': { req: void; res: void }
   'app:windowState': { req: void; res: { maximized: boolean } }
   'app:pickDirectory': { req: void; res: string | null }
@@ -521,6 +523,7 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'app:getInfo',
   'app:closeWindow',
   'app:minimizeWindow',
+  'app:minimizeToTray',
   'app:toggleMaximizeWindow',
   'app:windowState',
   'app:pickDirectory',
@@ -714,6 +717,7 @@ export interface MyHubApi {
     getInfo(): Promise<IpcOutcome<AppInfo>>
     closeWindow(): Promise<IpcOutcome<void>>
     minimizeWindow(): Promise<IpcOutcome<void>>
+    minimizeToTray(): Promise<IpcOutcome<void>>
     toggleMaximizeWindow(): Promise<IpcOutcome<void>>
     windowState(): Promise<IpcOutcome<{ maximized: boolean }>>
     /** 拖拽上传取本地绝对路径（preload 内 `webUtils.getPathForFile`，渲染层不接触 Node） */

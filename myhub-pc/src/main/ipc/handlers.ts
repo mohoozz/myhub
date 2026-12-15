@@ -196,6 +196,13 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
       getWindow()?.minimize()
     },
 
+    'app:minimizeToTray': () => {
+      const window = getWindow()
+      if (!window || window.isDestroyed()) return
+      window.hide()
+      logger.info('app', '窗口已隐藏到系统托盘')
+    },
+
     'app:toggleMaximizeWindow': () => {
       const window = getWindow()
       if (!window) return

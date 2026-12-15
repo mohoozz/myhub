@@ -3,6 +3,7 @@
  * 只消费 `player` 上下文按键，全局导航键仍由 App 处理。
  */
 import { useShortcutContext } from '../../lib/use-shortcuts'
+import { api } from '../../lib/api'
 import { useApp } from '../../store/app-store'
 import { usePlayer } from '../../store/player-store'
 
@@ -79,9 +80,20 @@ export function usePlayerShortcuts(enabled: boolean): void {
           state.toggleLock()
           return true
         case 'player.exit':
-          if (state.fullscreen) state.setFullscreenState(false)
-          else if (state.mode === 'mini') state.setMode('full')
-          else void state.close()
+          if (state.fullscreen) {
+            state.setFullscreenState(false)
+            return true
+          }
+          if (state.mode === 'mini') {
+            // 浏览页 mini 播放时 Esc 不再切回整窗播放：隐藏到托盘，后台继续播放
+            const app = useApp.getState()
+            if (app.page !== 'browse' || app.viewer || document.querySelector('.ctxmenu')) {
+              return false
+            }
+            void api.app.minimizeToTray()
+            return true
+          }
+          void state.close()
           return true
         default:
           return false
