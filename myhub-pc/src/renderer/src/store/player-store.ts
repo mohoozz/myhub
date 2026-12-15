@@ -37,6 +37,44 @@ function rememberMode(mode: PlayerViewMode): void {
   }
 }
 
+/** 将音量/静音同步到当前媒体：<video> 与 Tier C mpv 操作方式不同 */
+function applyVolumeToMedia(volume: number, muted: boolean): void {
+  const video = videoElement
+  if (video) {
+    video.volume = volume
+    video.muted = muted
+  }
+  if (usePlayer.getState().session?.engine === 'mpv') {
+    void api.player.setVolume(muted ? 0 : volume).catch(() => undefined)
+  }
+}
+
+/** 音量/静音写回设置（高频拖动直接落盘，按两位小数归一避免浮点尾数） */
+function persistVolumeSettings(volume: number, muted: boolean): void {
+  const app = useApp.getState()
+  if (app.settings['player.volume'] !== volume) {
+    void app.setSetting('player.volume', volume)
+  }
+  if (app.settings['player.muted'] !== muted) {
+    void app.setSetting('player.muted', muted)
+  }
+}
+
+let volumeHydrated = false
+
+/** 设置加载完成后回填音量/静音（仅启动时执行一次，避免与设置广播互相回写） */
+function hydrateVolumeFromSettings(): void {
+  if (volumeHydrated) return
+  const app = useApp.getState()
+  if (!app.ready) return
+  volumeHydrated = true
+  const raw = Number(app.settings['player.volume'])
+  const volume = Number.isFinite(raw) ? clamp01(raw) : 1
+  const muted = app.settings['player.muted'] === true
+  usePlayer.setState({ volume, muted })
+  applyVolumeToMedia(volume, muted)
+}
+
 /**
  * ASS/SSA 声明的字体在本机是否存在：桌面端不跑 libass，缺字体只会回落系统字体，
  * 因此只提示一次、不中断播放。
@@ -326,11 +364,12 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     preparedSessionId = session.id
     const video = videoElement
     if (session.engine === 'mpv') {
-      void api.player.setVolume(get().volume).catch(() => undefined)
+      void api.player.setVolume(get().muted ? 0 : get().volume).catch(() => undefined)
       void api.player.setSpeed(get().rate).catch(() => undefined)
     } else if (video) {
       video.playbackRate = get().rate
-      video.volume = get().muted ? 0 : get().volume
+      video.volume = get().volume
+      video.muted = get().muted
     }
     syncMediaSession(session)
     void registerSubtitleFonts()
@@ -656,13 +695,11 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     },
 
     setVolume(volume) {
-      const next = clamp01(volume)
-      set({ volume: next, ...(next > 0 && get().muted ? { muted: false } : {}) })
-      const video = videoElement
-      if (video) video.volume = next
-      if (get().session?.engine === 'mpv') {
-        void api.player.setVolume(next).catch(() => undefined)
-      }
+      const next = Math.round(clamp01(volume) * 100) / 100
+      const muted = next > 0 ? false : get().muted
+      set({ volume: next, muted })
+      applyVolumeToMedia(next, muted)
+      persistVolumeSettings(next, muted)
       get().showFeedback(next === 0 ? 'volume-x' : 'volume', `${Math.round(next * 100)}%`, '音量')
     },
 
@@ -673,11 +710,8 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     toggleMute() {
       const muted = !get().muted
       set({ muted })
-      const video = videoElement
-      if (video) video.muted = muted
-      if (get().session?.engine === 'mpv') {
-        void api.player.setVolume(muted ? 0 : get().volume).catch(() => undefined)
-      }
+      applyVolumeToMedia(get().volume, muted)
+      persistVolumeSettings(get().volume, muted)
       get().showFeedback(muted ? 'volume-x' : 'volume', muted ? '静音' : '取消静音')
     },
 
@@ -1017,6 +1051,12 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     }
   }
 })
+
+// 应用设置异步加载完成（ready=true）后回填音量/静音；仅监听启动这一次状态切换
+useApp.subscribe((state, previous) => {
+  if (state.ready && !previous.ready) hydrateVolumeFromSettings()
+})
+if (useApp.getState().ready) hydrateVolumeFromSettings()
 
 /** 事件桥：只注册一次（由 App / Tier C 控制窗在挂载时调用） */
 export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void {

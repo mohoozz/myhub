@@ -51,6 +51,8 @@ export interface SettingsShape {
   'player.tierPreference': TierPreference
   'player.preloadSeconds': number
   'player.audioOnlyByDefault': boolean
+  'player.volume': number
+  'player.muted': boolean
   'player.volumeStep': number
   'player.subtitleFontSize': number
   'player.subtitleDelay': number
@@ -125,6 +127,8 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'player.tierPreference': 'auto',
   'player.preloadSeconds': 30,
   'player.audioOnlyByDefault': false,
+  'player.volume': 1,
+  'player.muted': false,
   'player.volumeStep': 0.05,
   'player.subtitleFontSize': 16,
   'player.subtitleDelay': 0,

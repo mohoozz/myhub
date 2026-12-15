@@ -22,6 +22,10 @@ describe('coerceSetting', () => {
     expect(coerceSetting('browse.fileNameLines', 3.6)).toBe(4)
     expect(coerceSetting('browse.fileNameLines', 9)).toBeUndefined()
     expect(coerceSetting('reader.fontSize', 'bad')).toBeUndefined()
+    expect(coerceSetting('player.volume', 0.7)).toBe(0.7)
+    expect(coerceSetting('player.volume', 0)).toBe(0)
+    expect(coerceSetting('player.volume', 1.2)).toBeUndefined()
+    expect(coerceSetting('player.volume', -0.1)).toBeUndefined()
   })
 
   it('布尔值类型校验', () => {
@@ -31,6 +35,8 @@ describe('coerceSetting', () => {
     expect(coerceSetting('browse.openOnSingleClick', 1)).toBeUndefined()
     expect(coerceSetting('browse.loadCovers', true)).toBe(true)
     expect(coerceSetting('browse.loadCovers', 'yes')).toBeUndefined()
+    expect(coerceSetting('player.muted', true)).toBe(true)
+    expect(coerceSetting('player.muted', 'no')).toBeUndefined()
   })
 
   it('下载目录只接受字符串', () => {

@@ -42,6 +42,7 @@ const NUMBER_RANGES: Partial<Record<SettingsKey, [number, number, boolean?]>> = 
   'reader.brightness': [-1, 1],
   'player.defaultSpeed': [0.25, 4],
   'player.preloadSeconds': [0, 300, true],
+  'player.volume': [0, 1],
   'player.volumeStep': [0.01, 1],
   'player.subtitleFontSize': [8, 64],
   'player.subtitleDelay': [-60, 60],
