@@ -51,7 +51,7 @@ export function Sidebar(): JSX.Element {
           title={collapsed ? item.label : undefined}
         >
           <span className="icon">
-            <Icon name={item.icon} size={17} />
+            <Icon name={item.icon} size={24} />
           </span>
           <span className="nav-label">{item.label}</span>
         </button>

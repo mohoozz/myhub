@@ -189,14 +189,14 @@ button {
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 11px;
-  height: 38px;
+  gap: 14px;
+  height: 48px;
   padding: 0 12px;
   border-radius: var(--r-button);
   font-size: 13px;
   color: var(--text-secondary);
   white-space: nowrap;
-  margin-bottom: 2px;
+  margin-bottom: 10px;
   width: 100%;
   text-align: left;
 }
@@ -212,8 +212,8 @@ button {
 }
 
 .nav-item .icon {
-  width: 18px;
-  height: 18px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   flex: none;
