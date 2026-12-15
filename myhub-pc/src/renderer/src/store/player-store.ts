@@ -29,6 +29,14 @@ export interface PlayerFeedback {
 /** 已提示过的缺失字体（一次运行内每种字体只提示一次，§14.21） */
 const warnedFonts = new Set<string>()
 
+/** 记忆上次使用的播放形态（full / mini），跨关闭与重启生效 */
+function rememberMode(mode: PlayerViewMode): void {
+  const app = useApp.getState()
+  if (app.settings['player.lastMode'] !== mode) {
+    void app.setSetting('player.lastMode', mode)
+  }
+}
+
 /**
  * ASS/SSA 声明的字体在本机是否存在：桌面端不跑 libass，缺字体只会回落系统字体，
  * 因此只提示一次、不中断播放。
@@ -151,6 +159,19 @@ export function setVideoElement(element: HTMLVideoElement | null): void {
 
 export function getVideoElement(): HTMLVideoElement | null {
   return videoElement
+}
+
+/** 删除或移动文件后调用：若 mini 播放器正在播放被移除的媒体（或其所在目录），停止并关闭播放 */
+export function handleRemovedMedia(connId: string, paths: readonly string[]): void {
+  const state = usePlayer.getState()
+  const session = state.session
+  if (!session || session.connId !== connId || state.mode !== 'mini') return
+  const removed = paths.some((rawPath) => {
+    const clean = rawPath.replace(/\/+$/, '')
+    if (!clean) return false
+    return session.path === clean || session.path.startsWith(`${clean}/`)
+  })
+  if (removed) void state.close()
 }
 
 /** Tier A 直连：流时间轴即绝对时间 */
@@ -450,6 +471,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
             }
           }
           set({ floating: false, mode: 'full', chromeVisible: true, locked: false })
+          rememberMode('full')
           if (useApp.getState().settings['player.startFullscreen']) set({ fullscreen: true })
           return
         }
@@ -458,11 +480,14 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       fallbackTriedKey = null
       // 已有会话（mini 播放条 / 悬浮窗）时保持当前形态：主进程打开新文件会先关掉旧会话，
       // 这里既不提前切 full、也不在 adoptSession 时补切，旧播放层就不会被撑成整窗
-      const preferredSpeed = useApp.getState().settings['player.defaultSpeed']
+      const appSettings = useApp.getState().settings
+      const preferredSpeed = appSettings['player.defaultSpeed']
+      const preferredMode: PlayerViewMode =
+        appSettings['player.lastMode'] === 'mini' ? 'mini' : 'full'
       set({
         busy: true,
         error: null,
-        ...(current === null ? { mode: 'full' as const } : {}),
+        ...(current === null ? { mode: preferredMode } : {}),
         locked: false,
         chromeVisible: true,
         nextDismissed: false,
@@ -664,6 +689,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       stopChromeTimer()
       set({ mode, chromeVisible: true, ...(mode === 'full' ? {} : { fullscreen: false }) })
       if (mode === 'full') scheduleChromeHide()
+      rememberMode(mode)
     },
 
     async toggleFloat() {

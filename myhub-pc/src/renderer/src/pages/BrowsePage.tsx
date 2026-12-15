@@ -17,6 +17,7 @@ import type {
   SortPreference,
   StatResult
 } from '@shared/types'
+import { extOf } from '@shared/constants'
 import { filterEntries, sortEntries } from '@shared/sort'
 import { formatBytes, formatDateTime, formatPercent } from '@shared/format'
 import { api, errorText } from '../lib/api'
@@ -25,7 +26,7 @@ import { Icon, type IconName } from '../lib/icons'
 import { baseName, parentPath } from '../lib/paths'
 import { useShortcutContext } from '../lib/use-shortcuts'
 import { useApp } from '../store/app-store'
-import { usePlayer } from '../store/player-store'
+import { handleRemovedMedia, usePlayer } from '../store/player-store'
 import { ConnectionPanel, type ConnectionPanelHandle } from '../components/ConnectionPanel'
 import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Modal } from '../components/Modal'
@@ -42,6 +43,7 @@ const TYPE_ICON: Record<FileEntry['mediaType'], IconName> = {
   comic: 'comic',
   image: 'image',
   text: 'file-text',
+  html: 'globe',
   other: 'file-text'
 }
 
@@ -67,8 +69,16 @@ interface MarqueeRect {
   y2: number
 }
 
+function isHtmlEntry(entry: FileEntry): boolean {
+  if (entry.isDir) return false
+  if (entry.mediaType === 'html') return true
+  const ext = extOf(entry.name)
+  return ext === 'html' || ext === 'htm'
+}
+
 function entryIcon(entry: FileEntry): IconName {
   if (entry.isDir) return 'folder'
+  if (isHtmlEntry(entry)) return TYPE_ICON.html
   return TYPE_ICON[entry.mediaType] ?? 'file-text'
 }
 
@@ -415,6 +425,10 @@ export function BrowsePage(): JSX.Element {
         openViewer({ kind: 'text', connId, path: entry.path })
         return
       }
+      if (isHtmlEntry(entry)) {
+        openViewer({ kind: 'html', connId, path: entry.path })
+        return
+      }
       if (entry.mediaType === 'image') {
         const images = imagesOf(entry)
         openViewer({
@@ -598,6 +612,10 @@ export function BrowsePage(): JSX.Element {
     }
     const { trashed, failed } = outcome.data
     if (trashed.length > 0) {
+      handleRemovedMedia(
+        targetConn,
+        trashed.map((item) => item.originalPath)
+      )
       const removed = new Set(trashed.map((item) => item.originalPath))
       replaceEntries((items) => items.filter((entry) => !removed.has(entry.path)))
       clearSelection()
@@ -816,6 +834,7 @@ export function BrowsePage(): JSX.Element {
       toast(`已复制 ${outcome.data.count} 项到「${entry.name}」`)
     } else {
       const moved = new Set(targets)
+      handleRemovedMedia(connId, targets)
       replaceEntries((items) => items.filter((item) => !moved.has(item.path)))
       clearSelection()
       toast(`已移动 ${outcome.data.count} 项到「${entry.name}」`)
@@ -914,6 +933,12 @@ export function BrowsePage(): JSX.Element {
         icon: 'play',
         shortcut: 'Enter',
         onClick: () => activate(entry)
+      },
+      {
+        label: '以网页预览打开',
+        icon: 'globe',
+        disabled: !isHtmlEntry(entry),
+        onClick: () => connId && openViewer({ kind: 'html', connId, path: entry.path })
       },
       {
         label: entry.isDir ? '以纯文本查看（不支持目录）' : '以纯文本查看',

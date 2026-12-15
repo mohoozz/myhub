@@ -10,6 +10,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
+import { extOf, mediaTypeOf } from '@shared/constants'
 import type { FileEntry } from '@shared/types'
 import type { AppLogger } from '../utils/logger'
 import { recordCacheHit } from './metrics'
@@ -58,6 +59,12 @@ export class DirCache {
         recordCacheHit('directoryListings', false)
         return null
       }
+      // 扩展名判定规则升级后，旧缓存里的 ext / mediaType 可能过期，读取时按文件名重算
+      parsed.entries = parsed.entries.map((item) => ({
+        ...item,
+        ext: item.isDir ? '' : extOf(item.name),
+        mediaType: mediaTypeOf(item.name, item.isDir)
+      }))
       recordCacheHit('directoryListings', true)
       return parsed
     } catch {

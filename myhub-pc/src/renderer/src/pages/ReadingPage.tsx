@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from 'react'
 import type { ProgressSnapshot, ReadingProgressItem } from '@shared/types'
-import { MEDIA_TYPE_LABEL } from '@shared/constants'
+import { MEDIA_TYPE_LABEL, extOf } from '@shared/constants'
 import {
   formatBytes,
   formatDateTime,
@@ -14,7 +14,7 @@ import { Icon, type IconName } from '../lib/icons'
 import { baseName } from '../lib/paths'
 import { isEditableTarget } from '../lib/use-shortcuts'
 import { useApp } from '../store/app-store'
-import { usePlayer } from '../store/player-store'
+import { handleRemovedMedia, usePlayer } from '../store/player-store'
 import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
 import { Cover } from '../components/Cover'
 import { PlayingBars, usePlayingKey } from '../components/PlayingBars'
@@ -28,10 +28,18 @@ const TYPE_ICON: Record<ReadingProgressItem['mediaType'], IconName> = {
   comic: 'comic',
   image: 'image',
   text: 'file-text',
+  html: 'globe',
   other: 'file-text'
 }
 
+function isHtmlRecord(item: ReadingProgressItem): boolean {
+  if (item.mediaType === 'html') return true
+  const ext = extOf(item.filePath)
+  return ext === 'html' || ext === 'htm'
+}
+
 function iconOf(item: ReadingProgressItem): IconName {
+  if (isHtmlRecord(item)) return TYPE_ICON.html
   return TYPE_ICON[item.mediaType] ?? 'file-text'
 }
 
@@ -78,6 +86,7 @@ export function ReadingPage(): JSX.Element {
   const viewMode = useApp((state) => state.settings['reading.viewMode'])
   const progressStyle = useProgressStyle()
   const fileNameLines = useApp((state) => state.settings['browse.fileNameLines'])
+  const loadCovers = useApp((state) => state.settings['browse.loadCovers'])
   const setSetting = useApp((state) => state.setSetting)
   const refreshReading = useApp((state) => state.refreshReading)
   const requestLocate = useApp((state) => state.requestLocate)
@@ -174,6 +183,10 @@ export function ReadingPage(): JSX.Element {
       openViewer({ kind: 'text', connId: item.connectionID, path: item.filePath })
       return
     }
+    if (isHtmlRecord(item)) {
+      openViewer({ kind: 'html', connId: item.connectionID, path: item.filePath })
+      return
+    }
     if (item.mediaType === 'image') {
       openViewer({
         kind: 'image',
@@ -242,7 +255,9 @@ export function ReadingPage(): JSX.Element {
     toast(
       `已删除 ${outcome.data.removed} 条阅读记录`,
       'info',
-      snapshot.length > 0 ? { label: '撤销', run: () => void undoRemoveRecords(snapshot) } : undefined
+      snapshot.length > 0
+        ? { label: '撤销', run: () => void undoRemoveRecords(snapshot) }
+        : undefined
     )
   }
 
@@ -273,6 +288,12 @@ export function ReadingPage(): JSX.Element {
         continue
       }
       removed += outcome.data.trashed.length
+      if (outcome.data.trashed.length > 0) {
+        handleRemovedMedia(
+          connId,
+          outcome.data.trashed.map((item) => item.originalPath)
+        )
+      }
       if (outcome.data.failed.length > 0) failures.push(outcome.data.failed[0].message)
     }
     exitMulti()
@@ -308,7 +329,7 @@ export function ReadingPage(): JSX.Element {
   }
 
   const renderCover = (item: ReadingProgressItem, iconSize: number): JSX.Element =>
-    item.cover ? (
+    loadCovers && item.cover ? (
       <img className="reading-cover-img" src={item.cover} alt="" loading="lazy" draggable={false} />
     ) : (
       <Cover

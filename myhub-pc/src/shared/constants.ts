@@ -106,6 +106,7 @@ export const TEXT_EXTS = [
   'ass',
   'ssa'
 ] as const
+export const HTML_EXTS = ['html', 'htm'] as const
 
 const SET = <T extends readonly string[]>(list: T): Set<string> => new Set(list)
 
@@ -115,6 +116,7 @@ const COMIC_SET = SET(COMIC_EXTS)
 const NOVEL_SET = SET(NOVEL_EXTS)
 const IMAGE_SET = SET(IMAGE_EXTS)
 const TEXT_SET = SET(TEXT_EXTS)
+const HTML_SET = SET(HTML_EXTS)
 
 export function extOf(name: string): string {
   const i = name.lastIndexOf('.')
@@ -136,6 +138,7 @@ export function mediaTypeOf(name: string, isDir = false): MediaType {
   if (IMAGE_SET.has(ext)) return 'image'
   if (NOVEL_SET.has(ext)) return 'novel'
   if (TEXT_SET.has(ext)) return 'text'
+  if (HTML_SET.has(ext)) return 'html'
   return 'other'
 }
 
@@ -146,6 +149,7 @@ export const MEDIA_TYPE_LABEL: Record<MediaType, string> = {
   comic: '漫画',
   image: '图片',
   text: '文本',
+  html: '网页',
   other: '文件'
 }
 

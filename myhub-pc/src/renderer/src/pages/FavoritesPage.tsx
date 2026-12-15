@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { FavoriteItem, TrashEntry } from '@shared/types'
+import { extOf } from '@shared/constants'
 import { formatBytes, formatDuration } from '@shared/format'
 import { api, errorText } from '../lib/api'
 import { confirmDialog } from '../lib/confirm'
@@ -18,6 +19,7 @@ const TYPE_ICON: Record<FavoriteItem['mediaType'], IconName> = {
   comic: 'comic',
   image: 'image',
   text: 'file-text',
+  html: 'globe',
   other: 'file-text'
 }
 
@@ -59,6 +61,10 @@ export function FavoritesPage(): JSX.Element {
     }
     if (item.mediaType === 'text') {
       openViewer({ kind: 'text', connId: item.connectionID, path: item.filePath })
+      return
+    }
+    if (item.mediaType === 'html' || extOf(item.name) === 'html' || extOf(item.name) === 'htm') {
+      openViewer({ kind: 'html', connId: item.connectionID, path: item.filePath })
       return
     }
     if (item.mediaType === 'image') {

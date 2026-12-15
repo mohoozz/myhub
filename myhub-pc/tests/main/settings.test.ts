@@ -14,6 +14,8 @@ describe('coerceSetting', () => {
     expect(coerceSetting('reading.progressStyle', 'bar')).toBe('bar')
     expect(coerceSetting('reading.progressStyle', 'ring')).toBe('ring')
     expect(coerceSetting('reading.progressStyle', 'pie')).toBeUndefined()
+    expect(coerceSetting('player.lastMode', 'mini')).toBe('mini')
+    expect(coerceSetting('player.lastMode', 'pip')).toBeUndefined()
   })
 
   it('数值范围与取整', () => {
@@ -27,6 +29,8 @@ describe('coerceSetting', () => {
     expect(coerceSetting('browse.showFeedEntry', 'yes')).toBeUndefined()
     expect(coerceSetting('browse.openOnSingleClick', false)).toBe(false)
     expect(coerceSetting('browse.openOnSingleClick', 1)).toBeUndefined()
+    expect(coerceSetting('browse.loadCovers', true)).toBe(true)
+    expect(coerceSetting('browse.loadCovers', 'yes')).toBeUndefined()
   })
 
   it('下载目录只接受字符串', () => {
@@ -78,6 +82,8 @@ describe('SettingsStore', () => {
   it('首次加载写入默认值', () => {
     expect(store.get('app.themeMode')).toBe(DEFAULT_SETTINGS['app.themeMode'])
     expect(store.getAll()['browse.viewMode']).toBe('grid')
+    expect(store.get('browse.loadCovers')).toBe(false)
+    expect(store.get('player.lastMode')).toBe('full')
   })
 
   it('set 校验并广播变更', () => {

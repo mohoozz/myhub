@@ -15,12 +15,18 @@ import type { CachedRangeReader } from './cached-range-reader'
 import { REMUX_START_TIMEOUT_MS } from '@shared/constants'
 import type { AppLogger } from '../utils/logger'
 
+/** 代理会话的字节源：播放会话用 CachedRangeReader，封面抽帧等短任务可用轻量直读实现 */
+export interface ProxyRangeReader {
+  read(start: number, end: number, signal?: AbortSignal): AsyncIterable<Uint8Array>
+  cancel(): void
+}
+
 export interface ProxySession {
   id: string
   name: string
   contentType: string
   size: number
-  reader: CachedRangeReader
+  reader: CachedRangeReader | ProxyRangeReader
 }
 
 export interface RemuxStream {
@@ -348,7 +354,8 @@ export class LoopbackProxy {
     const onClose = (): void => controller.abort()
     res.on('close', onClose)
     try {
-      for await (const chunk of session.reader.read(start, end)) {
+      // 把连接关闭信号透传给字节源：ffmpeg 等客户端中途断开时立即中止远端读流
+      for await (const chunk of session.reader.read(start, end, controller.signal)) {
         if (controller.signal.aborted) break
         if (!res.write(chunk)) await waitDrain(res, controller.signal)
       }

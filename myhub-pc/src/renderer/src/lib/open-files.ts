@@ -58,6 +58,8 @@ export function openLocalFiles(files: string[]): void {
         app.openViewer({ kind: 'novel', connId: connection.id, path })
       } else if (mediaType === 'image') {
         app.openViewer({ kind: 'image', connId: connection.id, path })
+      } else if (mediaType === 'html') {
+        app.openViewer({ kind: 'html', connId: connection.id, path })
       } else {
         app.openViewer({ kind: 'text', connId: connection.id, path })
       }

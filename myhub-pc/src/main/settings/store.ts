@@ -26,6 +26,7 @@ const ENUMS: Partial<Record<SettingsKey, readonly string[]>> = {
   'reader.pageMode': ['paging', 'scroll'],
   'reader.comicDirection': ['auto', 'rtl', 'ltr'],
   'reader.comicMode': ['single', 'double', 'webtoon'],
+  'player.lastMode': ['full', 'mini'],
   'player.tierPreference': ['auto', 'preferA', 'preferB', 'mpvOnly'],
   'player.playMode': ['listLoop', 'singleLoop', 'shuffle'],
   'player.embeddedSubtitleEncoding': ['auto', 'utf-8', 'gbk', 'big5', 'utf-16le'],

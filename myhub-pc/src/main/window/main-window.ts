@@ -9,6 +9,7 @@ import { isQuitting } from '../app/quit-state'
 import { buildApplicationMenu } from './menu'
 import { closeLoadingWindow } from './loading-window'
 import { closePlayerOverlay } from './player-overlay'
+import { htmlPreviews } from '../html-preview/service'
 
 const DEFAULT_WIDTH = 1180
 const DEFAULT_HEIGHT = 760
@@ -300,6 +301,19 @@ export function createMainWindow(): BrowserWindow {
     if (input.type !== 'keyDown') return
     const key = input.key.toLowerCase()
     const primary = isMac ? input.meta : input.control
+    // 网页预览的 iframe 拿到焦点后按键不会冒泡到父页面：在主进程统一接 Esc 关闭
+    if (
+      key === 'escape' &&
+      !input.control &&
+      !input.meta &&
+      !input.alt &&
+      !input.shift &&
+      htmlPreviews.isActive()
+    ) {
+      event.preventDefault()
+      broadcast('evt:command', { command: 'html-close' })
+      return
+    }
     if (primary && key === 'w') {
       event.preventDefault()
       broadcast('evt:command', { command: 'close-tab' })

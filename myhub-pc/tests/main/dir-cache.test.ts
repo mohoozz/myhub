@@ -60,6 +60,13 @@ describe('DirCache', () => {
     expect(cache.usage().files).toBe(0)
   })
 
+  it('读取旧缓存时按当前规则重算 ext 与 mediaType', () => {
+    cache.write('c1', '/', [entry('page.html'), entry('book.txt')])
+    const cached = cache.read('c1', '/')
+    expect(cached?.entries[0]).toMatchObject({ ext: 'html', mediaType: 'html' })
+    expect(cached?.entries[1]).toMatchObject({ ext: 'txt', mediaType: 'text' })
+  })
+
   it('删除单连接缓存', () => {
     cache.write('c1', '/', [entry('a.mkv')])
     cache.removeConnection('c1')

@@ -36,6 +36,7 @@ import { textFiles } from '../services/text-service'
 import { novels } from '../novel/novel-service'
 import { comics } from '../comic/comic-service'
 import { images } from '../services/image-service'
+import { htmlPreviews } from '../html-preview/service'
 import { covers } from '../services/cover-service'
 import { favorites } from '../services/favorite-service'
 import { reading } from '../services/reading-service'
@@ -649,6 +650,11 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
         requireString(dataUrl, 'dataUrl'),
         typeof defaultName === 'string' ? defaultName : 'image.png'
       ),
+
+    'htmlPreview:open': ({ connId, path }: { connId: string; path: string }) =>
+      htmlPreviews.open(requireString(connId, 'connId'), requireString(path, 'path')),
+
+    'htmlPreview:close': ({ id }: { id: string }) => htmlPreviews.close(requireString(id, 'id')),
 
     'novel:open': ({ connId, path }: { connId: string; path: string }) =>
       novels.open(requireString(connId, 'connId'), requireString(path, 'path')),

@@ -8,7 +8,7 @@ export type ConnectionType = 'local' | 'webdav' | 'smb'
 /** 预留协议（适配器工厂抛出「暂不支持」） */
 export type ReservedConnectionType = 'ftp' | 'sftp' | 'nfs'
 
-export type MediaType = 'video' | 'audio' | 'novel' | 'comic' | 'image' | 'text' | 'other'
+export type MediaType = 'video' | 'audio' | 'novel' | 'comic' | 'image' | 'text' | 'html' | 'other'
 
 export type StorageErrorCode =
   | 'InvalidPath'
@@ -241,6 +241,13 @@ export interface TextChunk {
   encoding: TextEncoding
   text: string
   eof: boolean
+}
+
+/** HTML 网页预览会话：`url` 指向主进程 127.0.0.1 回环静态服务 */
+export interface HtmlPreviewSession {
+  id: string
+  url: string
+  name: string
 }
 
 /** 图片预览载荷（data URL，仅当前页与相邻页按需加载） */

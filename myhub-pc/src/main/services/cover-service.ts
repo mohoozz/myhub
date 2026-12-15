@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto'
-import { existsSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { Connection, CoverResult } from '@shared/types'
+import type { Connection, CoverResult, StatResult } from '@shared/types'
 import {
   COVER_CONCURRENCY,
   COVER_FAIL_COOLDOWN_MS,
@@ -16,6 +16,9 @@ import { cacheManager } from '../cache/cache-runtime'
 import { recordCacheHit } from '../cache/metrics'
 import { connections } from './connection-service'
 import { segmentsOf } from '../storage/path'
+import { StorageError } from '../storage/errors'
+import type { StorageAdapter } from '../storage/types'
+import { LoopbackProxy, type ProxyRangeReader, type ProxySession } from '../player/loopback-proxy'
 import { withHardTimeout } from '../utils/async'
 import { ConcurrencyLimiter } from '../utils/limiter'
 import { logger } from '../utils/logger'
@@ -96,6 +99,69 @@ async function collect(source: AsyncIterable<Uint8Array>): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
+function mediaContentType(ext: string): string {
+  switch (ext) {
+    case 'mkv':
+      return 'video/x-matroska'
+    case 'webm':
+      return 'video/webm'
+    case 'mp3':
+      return 'audio/mpeg'
+    case 'flac':
+      return 'audio/flac'
+    case 'm4a':
+      return 'audio/mp4'
+    case 'wav':
+      return 'audio/wav'
+    default:
+      return 'video/mp4'
+  }
+}
+
+/**
+ * 封面回环代理的字节源：按 ffmpeg 发来的 Range 直读存储适配器（封面连接池），
+ * 不落播放分片缓存也不做前向预取；连接关闭 / 任务取消时立即中止远端读流。
+ */
+class CoverRangeReader implements ProxyRangeReader {
+  private readonly controller = new AbortController()
+
+  constructor(
+    private readonly adapter: StorageAdapter,
+    private readonly path: string
+  ) {}
+
+  async *read(start: number, end: number, signal?: AbortSignal): AsyncIterable<Uint8Array> {
+    const local = new AbortController()
+    const abort = (): void => local.abort()
+    if (this.controller.signal.aborted) abort()
+    else this.controller.signal.addEventListener('abort', abort, { once: true })
+    if (signal) {
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+    }
+    try {
+      for await (const chunk of this.adapter.readRange(this.path, {
+        start,
+        ...(end >= 0 ? { end } : {}),
+        purpose: 'cover',
+        signal: local.signal
+      })) {
+        if (local.signal.aborted) return
+        yield chunk
+      }
+    } catch (error) {
+      if (!local.signal.aborted) throw error
+    } finally {
+      this.controller.signal.removeEventListener('abort', abort)
+      signal?.removeEventListener('abort', abort)
+    }
+  }
+
+  cancel(): void {
+    this.controller.abort()
+  }
+}
+
 /**
  * 封面服务（PC-102）：内存 + 磁盘双缓存、in-flight 去重、并发 6、
  * 失败 30s 冷却；封面加载失败绝不影响点击进入。
@@ -108,6 +174,18 @@ class CoverService {
   private readonly failed = new Map<string, number>()
   private readonly inflight = new Map<string, Promise<CoverResult | null>>()
   private readonly pool = new ConcurrencyLimiter(COVER_CONCURRENCY, 'cover')
+  /** 远端视频/音频抽帧专用回环代理：复用存储适配器的寻址、鉴权与断点续传 */
+  private readonly remoteProxy = new LoopbackProxy({
+    logger,
+    onError: (error) => {
+      if (error instanceof StorageError && error.code === 'Cancelled') return
+      logger.debug(
+        'cache',
+        `封面回环代理异常：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  })
+  private lastQueueWarnAt = 0
 
   private cachedFile(key: string): string | null {
     for (const ext of COVER_EXTS) {
@@ -149,7 +227,9 @@ class CoverService {
 
     const task = (async (): Promise<CoverResult | null> => {
       const stats = this.pool.stats()
-      if (stats.pending >= 24) {
+      // 一次进入大目录会瞬时入队上百条封面，排队告警按时间节流避免刷屏
+      if (stats.pending >= 24 && Date.now() - this.lastQueueWarnAt >= 10_000) {
+        this.lastQueueWarnAt = Date.now()
         logger.warn('cache', `封面池排队 ${stats.pending}（占用 ${stats.active}/${stats.max}）`)
       }
       await this.pool.acquire()
@@ -207,8 +287,9 @@ class CoverService {
   ): Promise<CoverResult | null> {
     const connection = connections.require(connId)
     const adapter = connections.factory.get(connection)
-    const info = await adapter.stat(path)
+    const info = await adapter.stat(path, signal)
     if (info.isDir) return null
+    const isLocal = connection.type === 'local'
 
     // 图片：直接转存到封面缓存（大图跳过，避免缓存膨胀）
     if (info.mediaType === 'image') {
@@ -222,8 +303,9 @@ class CoverService {
       return { url: `app://cover/${key}.${ext}` }
     }
 
-    // MP4 内嵌 covr 直取
-    if (info.mediaType === 'video' && ['mp4', 'm4v', 'mov'].includes(info.ext)) {
+    // MP4 内嵌 covr 直取：仅本地连接。远端读 moov 要走多次 Range 请求，且绝大多数
+    // 下载视频没有 covr，直接交给 ffmpeg 抽帧，避免白白下载 moov 后再抽一次
+    if (isLocal && info.mediaType === 'video' && ['mp4', 'm4v', 'mov'].includes(info.ext)) {
       const moov = await readMoov(connId, path, info.size, signal)
       const cover = moov ? extractMp4Cover(moov) : null
       if (cover) {
@@ -237,48 +319,122 @@ class CoverService {
 
     // 音频内嵌封面（ID3 APIC / FLAC PICTURE / m4a covr）：交给 ffmpeg 抽图，
     // 无内嵌图时 ffmpeg 报错，按「无封面」处理
-    if (info.mediaType === 'audio' && options.embeddedAudio && connection.type === 'local') {
-      const embedded = await this.extractEmbeddedAudioArt(connection, path, key, signal)
+    if (info.mediaType === 'audio' && options.embeddedAudio) {
+      const embedded = await this.extractEmbeddedAudioArt(
+        connection,
+        adapter,
+        path,
+        info,
+        key,
+        signal
+      )
       if (embedded) return embedded
     }
 
-    // ffmpeg 首帧抽图（仅本地连接可交给 ffmpeg 直接读取）
-    if (info.mediaType === 'video' && connection.type === 'local') {
-      const result = await this.extractWithFfmpeg(connection, path, key, signal)
+    // ffmpeg 首帧抽图：本地直接读路径，远端经回环代理按 Range 读取后交给 ffmpeg
+    if (info.mediaType === 'video') {
+      const result = await this.extractWithFfmpeg(connection, adapter, path, info, key, signal)
       if (result) return result
     }
     return null
   }
 
+  /**
+   * 为 ffmpeg 准备可读输入：本地连接给绝对路径；远端连接登记回环代理会话，
+   * 返回仅监听 127.0.0.1 的带 token URL，读流经存储适配器（封面连接池）完成。
+   */
+  private async openFfmpegInput(
+    connection: Connection,
+    adapter: StorageAdapter,
+    path: string,
+    info: StatResult,
+    signal: AbortSignal
+  ): Promise<{ input: string; release: () => void } | null> {
+    if (signal.aborted) return null
+    if (connection.type === 'local') {
+      if (!('path' in connection.config)) return null
+      return {
+        input: resolve(connection.config.path, ...segmentsOf(path)),
+        release: () => {}
+      }
+    }
+    if (info.size <= 0) return null
+    await this.remoteProxy.ensureStarted()
+    const reader = new CoverRangeReader(adapter, path)
+    const session: ProxySession = {
+      id: randomUUID(),
+      name: info.name || 'cover-media',
+      contentType: mediaContentType(info.ext),
+      size: info.size,
+      reader
+    }
+    this.remoteProxy.registerSession(session)
+    // 硬超时 abort 时同步掐断远端读流（ffmpeg 由 execFile 的 signal 杀掉）
+    const onAbort = (): void => reader.cancel()
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+    return {
+      input: this.remoteProxy.streamUrl(session),
+      release: () => {
+        signal.removeEventListener('abort', onAbort)
+        reader.cancel()
+        this.remoteProxy.unregisterSession(session.id)
+      }
+    }
+  }
+
+  private async runFfmpeg(
+    binary: string,
+    source: { input: string; release: () => void },
+    args: (input: string) => string[],
+    output: string,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    try {
+      await execFileAsync(binary, args(source.input), {
+        timeout: FRAME_TIMEOUT_MS,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+        // 超时级联：abort 时直接杀掉 ffmpeg，不留孤儿进程
+        signal
+      })
+      return existsSync(output)
+    } catch {
+      // 被中止/超时杀掉的 ffmpeg 可能留下半张图：清掉避免后续命中坏封面
+      try {
+        if (existsSync(output)) unlinkSync(output)
+      } catch {
+        // 清理失败不影响「无封面」结果
+      }
+      return false
+    } finally {
+      source.release()
+    }
+  }
+
   private async extractWithFfmpeg(
     connection: Connection,
+    adapter: StorageAdapter,
     path: string,
+    info: StatResult,
     key: string,
     signal: AbortSignal
   ): Promise<CoverResult | null> {
-    if (!('path' in connection.config)) return null
     const binary = ffmpegPath()
     if (!binary) return null
-    const input = resolve(connection.config.path, ...segmentsOf(path))
+    const source = await this.openFfmpegInput(connection, adapter, path, info, signal)
+    if (!source) return null
     const output = join(getAppPaths().thumbnailsDir, `${key}.jpg`)
-    try {
-      await execFileAsync(
-        binary,
-        ['-y', '-ss', '0', '-i', input, '-frames:v', '1', '-vf', 'scale=320:-2', output],
-        {
-          timeout: FRAME_TIMEOUT_MS,
-          windowsHide: true,
-          maxBuffer: 4 * 1024 * 1024,
-          // 超时级联：abort 时直接杀掉 ffmpeg，不留孤儿进程
-          signal
-        }
-      )
-      if (!existsSync(output)) return null
-      cacheManager.scheduleEnforce('thumbnails')
-      return { url: `app://cover/${key}.jpg` }
-    } catch {
-      return null
-    }
+    const ok = await this.runFfmpeg(
+      binary,
+      source,
+      (input) => ['-y', '-ss', '0', '-i', input, '-frames:v', '1', '-vf', 'scale=320:-2', output],
+      output,
+      signal
+    )
+    if (!ok) return null
+    cacheManager.scheduleEnforce('thumbnails')
+    return { url: `app://cover/${key}.jpg` }
   }
 
   /**
@@ -288,37 +444,49 @@ class CoverService {
    */
   private async extractEmbeddedAudioArt(
     connection: Connection,
+    adapter: StorageAdapter,
     path: string,
+    info: StatResult,
     key: string,
     signal: AbortSignal
   ): Promise<CoverResult | null> {
-    if (!('path' in connection.config)) return null
     const binary = ffmpegPath()
     if (!binary) return null
-    const input = resolve(connection.config.path, ...segmentsOf(path))
+    const source = await this.openFfmpegInput(connection, adapter, path, info, signal)
+    if (!source) return null
     const output = join(getAppPaths().thumbnailsDir, `${key}.png`)
-    try {
-      await execFileAsync(
-        binary,
-        ['-y', '-i', input, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=320:-2', output],
-        {
-          timeout: FRAME_TIMEOUT_MS,
-          windowsHide: true,
-          maxBuffer: 4 * 1024 * 1024,
-          signal
-        }
-      )
-      if (!existsSync(output)) return null
-      cacheManager.scheduleEnforce('thumbnails')
-      return { url: `app://cover/${key}.png` }
-    } catch {
-      return null
-    }
+    const ok = await this.runFfmpeg(
+      binary,
+      source,
+      (input) => [
+        '-y',
+        '-i',
+        input,
+        '-map',
+        '0:v:0',
+        '-frames:v',
+        '1',
+        '-vf',
+        'scale=320:-2',
+        output
+      ],
+      output,
+      signal
+    )
+    if (!ok) return null
+    cacheManager.scheduleEnforce('thumbnails')
+    return { url: `app://cover/${key}.png` }
   }
 
   clearMemory(): void {
     this.memory.clear()
     this.failed.clear()
+  }
+
+  async dispose(): Promise<void> {
+    this.memory.clear()
+    this.failed.clear()
+    await this.remoteProxy.close()
   }
 }
 

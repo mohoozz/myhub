@@ -5,6 +5,7 @@ import { api, errorText } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { baseName, parentPath } from '../lib/paths'
 import { useApp } from '../store/app-store'
+import { handleRemovedMedia } from '../store/player-store'
 import { Modal } from './Modal'
 
 interface TargetPickerProps {
@@ -83,6 +84,7 @@ export function TargetPicker({
         toast(outcome.error.message, 'error')
         return
       }
+      if (mode === 'move') handleRemovedMedia(sourceConnId, sources)
       toast(`${mode === 'move' ? '移动' : '复制'}完成 ${outcome.data.count} 项`)
       onDone()
       onClose()

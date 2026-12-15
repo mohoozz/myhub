@@ -47,6 +47,7 @@ import type {
   FavoriteItem,
   FileEntry,
   FileOpReceipt,
+  HtmlPreviewSession,
   ImagePreview,
   LogEntry,
   MediaType,
@@ -289,6 +290,13 @@ export interface IpcRequests {
     req: { dataUrl: string; defaultName: string }
     res: { path: string | null }
   }
+  /** 网页预览：启动回环静态服务并返回 iframe 入口地址 */
+  'htmlPreview:open': {
+    req: { connId: string; path: string }
+    res: HtmlPreviewSession
+  }
+  /** 关闭网页预览会话（仅匹配当前会话 id 时停掉监听） */
+  'htmlPreview:close': { req: { id: string }; res: void }
 
   'novel:open': { req: { connId: string; path: string }; res: NovelOpenResult }
   'novel:rebuild': { req: { connId: string; path: string }; res: NovelOpenResult }
@@ -467,7 +475,8 @@ export interface IpcEvents {
   'evt:transfer': TransferState
   'evt:navigate': { page: string; payload?: unknown }
   'evt:command': {
-    command: 'close-tab' | 'window-close' | 'browse-back' | 'player-toggle' | 'player-next'
+    command:
+      'close-tab' | 'window-close' | 'browse-back' | 'player-toggle' | 'player-next' | 'html-close'
   }
   'evt:open-files': { files: string[] }
   'evt:log': LogEntry
@@ -583,6 +592,8 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'files:cancelImage',
   'files:copyImage',
   'files:saveImage',
+  'htmlPreview:open',
+  'htmlPreview:close',
   'novel:open',
   'novel:rebuild',
   'novel:chapter',
@@ -832,6 +843,10 @@ export interface MyHubApi {
     cancelImage(requestId: string): Promise<IpcOutcome<void>>
     copyImage(dataUrl: string): Promise<IpcOutcome<void>>
     saveImage(dataUrl: string, defaultName: string): Promise<IpcOutcome<{ path: string | null }>>
+  }
+  htmlPreview: {
+    open(connId: string, path: string): Promise<IpcOutcome<HtmlPreviewSession>>
+    close(id: string): Promise<IpcOutcome<void>>
   }
   novel: {
     open(connId: string, path: string): Promise<IpcOutcome<NovelOpenResult>>

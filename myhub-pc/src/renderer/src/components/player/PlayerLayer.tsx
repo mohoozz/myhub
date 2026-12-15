@@ -6,7 +6,7 @@
  * - 鼠标移动立即显示控制层（不防抖），3s 自动隐藏；
  * - 键盘映射走全局快捷键表（player 上下文）。
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { probeMime } from '@shared/codec'
 import { Icon } from '../../lib/icons'
 import { api } from '../../lib/api'
@@ -60,6 +60,8 @@ export function PlayerLayer(): JSX.Element | null {
   const fullscreen = usePlayer((state) => state.fullscreen)
   const time = usePlayer((state) => state.time)
   const duration = usePlayer((state) => state.duration)
+  const muted = usePlayer((state) => state.muted)
+  const volume = usePlayer((state) => state.volume)
   const playing = usePlayer((state) => state.status?.phase === 'playing')
   const settings = useApp((state) => state.settings)
 
@@ -68,10 +70,24 @@ export function PlayerLayer(): JSX.Element | null {
   const miniSlotRef = useRef<HTMLDivElement>(null)
   const floatSlotRef = useRef<HTMLDivElement>(null)
   const fastRef = useRef(false)
+  const [volumeDragging, setVolumeDragging] = useState(false)
 
   useEffect(() => {
     initPlayerBridge()
   }, [])
+
+  useEffect(() => {
+    if (!volumeDragging) return
+    const stop = (): void => setVolumeDragging(false)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    window.addEventListener('blur', stop)
+    return () => {
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('blur', stop)
+    }
+  }, [volumeDragging])
 
   // 同一个 <video> 元素：命令式创建，避免 React 重挂载导致流中断
   useEffect(() => {
@@ -365,6 +381,40 @@ export function PlayerLayer(): JSX.Element | null {
             </div>
           </div>
           <div className="mini-actions">
+            <div className="mini-volume">
+              <button
+                type="button"
+                className="pbtn"
+                aria-label={muted ? '取消静音' : '静音'}
+                title={muted ? '取消静音' : '静音'}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  usePlayer.getState().toggleMute()
+                }}
+              >
+                <Icon name={muted || volume === 0 ? 'volume-x' : 'volume'} size={16} />
+              </button>
+              <div className="mini-volume-slider">
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={muted ? 0 : volume}
+                  aria-label="音量"
+                  title={`音量 ${Math.round((muted ? 0 : volume) * 100)}%`}
+                  onClick={(event) => event.stopPropagation()}
+                  onPointerDown={(event) => {
+                    event.stopPropagation()
+                    setVolumeDragging(true)
+                  }}
+                  onChange={(event) => usePlayer.getState().setVolume(Number(event.target.value))}
+                />
+                {volumeDragging ? (
+                  <span className="mini-volume-tip">{Math.round((muted ? 0 : volume) * 100)}%</span>
+                ) : null}
+              </div>
+            </div>
             <button
               type="button"
               className="pbtn"

@@ -36,6 +36,7 @@ export type LogTag =
   | 'novel-index'
   | 'comic-reader'
   | 'browser'
+  | 'html-preview'
   | 'cache'
 
 export interface LoggerOptions {

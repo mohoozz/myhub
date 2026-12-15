@@ -10,7 +10,12 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { XMLParser } from 'fast-xml-parser'
 import type { FileEntry, StatResult, WebDAVConfig } from '@shared/types'
-import { ROUTE_COOLDOWN_MS, ROUTE_RACE_DELAY_MS, STALL_TIMEOUT_MS } from '@shared/constants'
+import {
+  COVER_CONCURRENCY,
+  ROUTE_COOLDOWN_MS,
+  ROUTE_RACE_DELAY_MS,
+  STALL_TIMEOUT_MS
+} from '@shared/constants'
 import { fileNameOf, encodeVirtualPath, joinUrlPath, normalizeVirtualPath } from './path'
 import { StorageError, isConnectionError, toStorageError } from './errors'
 import type {
@@ -84,7 +89,7 @@ export class WebDAVAdapter implements StorageAdapter {
   /** 播放分片：并发 4，为播放预留配额，不被目录/封面挤占 */
   private readonly mediaHttpAgent: HttpAgent
   private readonly mediaHttpsAgent: HttpsAgent
-  /** 封面 / 解压：并发 3，与播放隔离 */
+  /** 封面 / 解压：并发与封面池一致，与播放隔离 */
   private readonly coverHttpAgent: HttpAgent
   private readonly coverHttpsAgent: HttpsAgent
   private readonly logger?: AppLogger
@@ -131,10 +136,10 @@ export class WebDAVAdapter implements StorageAdapter {
       maxSockets: 4,
       rejectUnauthorized: !config.allowInsecureTLS
     })
-    this.coverHttpAgent = new HttpAgent({ keepAlive: true, maxSockets: 3 })
+    this.coverHttpAgent = new HttpAgent({ keepAlive: true, maxSockets: COVER_CONCURRENCY })
     this.coverHttpsAgent = new HttpsAgent({
       keepAlive: true,
-      maxSockets: 3,
+      maxSockets: COVER_CONCURRENCY,
       rejectUnauthorized: !config.allowInsecureTLS
     })
   }

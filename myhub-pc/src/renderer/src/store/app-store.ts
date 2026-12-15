@@ -42,9 +42,9 @@ export interface LocateTarget {
   token: number
 }
 
-/** 全屏查看器（纯文本 / 图片 / 小说阅读器 / 漫画阅读器） */
+/** 全屏查看器（纯文本 / 图片 / 小说阅读器 / 漫画阅读器 / 网页预览） */
 export interface ViewerTarget {
-  kind: 'text' | 'image' | 'novel' | 'comic'
+  kind: 'text' | 'image' | 'novel' | 'comic' | 'html'
   connId: string
   path: string
   /** 图片左右切换的同目录图片列表 */
@@ -57,7 +57,7 @@ export interface OpeningTarget {
   connId: string
   path: string
   name: string
-  kind: 'text' | 'image' | 'novel' | 'comic' | 'media'
+  kind: 'text' | 'image' | 'novel' | 'comic' | 'html' | 'media'
 }
 
 interface AppState {

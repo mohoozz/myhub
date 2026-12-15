@@ -15,6 +15,8 @@ export type EmbeddedSubtitleEncoding = 'auto' | 'utf-8' | 'gbk' | 'big5' | 'utf-
 export type RemuxAudioPolicy = 'never' | 'aac'
 export type BrowserSearchEngine = 'google' | 'bing' | 'baidu' | 'custom'
 export type UserAgentMode = 'platform' | 'desktop' | 'mobile'
+/** 播放器形态记忆：上次播放使用的 full / mini 形态 */
+export type PlaybackMode = 'full' | 'mini'
 /** 阅读进度指示：条形（按文件总长显示）或环形 */
 export type ProgressIndicatorStyle = 'bar' | 'ring'
 
@@ -26,6 +28,7 @@ export interface SettingsShape {
   'browse.sortAscending': boolean
   'browse.viewMode': ViewMode
   'browse.fileNameLines': number
+  'browse.loadCovers': boolean
   'browse.openOnSingleClick': boolean
   'browse.sortPreferences.v1': Record<string, SortPreference>
   'browse.showFeedEntry': boolean
@@ -44,6 +47,7 @@ export interface SettingsShape {
   'reader.useSerifFont': boolean
   // 播放器
   'player.defaultSpeed': number
+  'player.lastMode': PlaybackMode
   'player.tierPreference': TierPreference
   'player.preloadSeconds': number
   'player.audioOnlyByDefault': boolean
@@ -101,6 +105,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'browse.sortAscending': true,
   'browse.viewMode': 'grid',
   'browse.fileNameLines': 3,
+  'browse.loadCovers': false,
   'browse.openOnSingleClick': true,
   'browse.sortPreferences.v1': {},
   'browse.showFeedEntry': false,
@@ -116,6 +121,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'reader.brightness': -1,
   'reader.useSerifFont': false,
   'player.defaultSpeed': 1,
+  'player.lastMode': 'full',
   'player.tierPreference': 'auto',
   'player.preloadSeconds': 30,
   'player.audioOnlyByDefault': false,

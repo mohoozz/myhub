@@ -35,6 +35,7 @@ function cachedEntry(key: string): CoverEntry | null {
 /**
  * 封面组件（PC-102）：IntersectionObserver 懒加载，封面就绪前显示类型图标；
  * 封面请求绝不阻塞点击进入（失败保持占位，30s 冷却后自动重试）。
+ * 关闭「加载封面」设置时不发任何请求，只显示类型图标。
  */
 export function Cover({
   connId,
@@ -46,6 +47,7 @@ export function Cover({
 }: CoverProps): JSX.Element {
   // 按当前显示器像素比解码：拖到另一块屏（缩放变化）后自动重新按新 dpr 取封面
   const dpr = useApp((state) => state.dpr)
+  const loadCovers = useApp((state) => state.settings['browse.loadCovers'])
   const decodeSize = Math.max(size, Math.round(size * dpr))
   const key = `${connId}|${path}|${decodeSize}|${modTime}`
   const initial = cachedEntry(key)
@@ -54,6 +56,7 @@ export function Cover({
   const ref = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    if (!loadCovers) return
     const cached = cachedEntry(key)
     if (cached) {
       setUrl(cached.url)
@@ -95,11 +98,11 @@ export function Cover({
       if (retryTimer !== null) window.clearTimeout(retryTimer)
       observer.disconnect()
     }
-  }, [key, connId, path, decodeSize, modTime, attempt])
+  }, [loadCovers, key, connId, path, decodeSize, modTime, attempt])
 
   return (
     <div className="cover-img" ref={ref}>
-      {url ? (
+      {loadCovers && url ? (
         <img src={url} alt="" loading="lazy" draggable={false} />
       ) : (
         <Icon name={icon} size={iconSize} />

@@ -21,6 +21,7 @@ import { TextViewer } from './pages/TextViewer'
 import { NovelReader } from './pages/NovelReader'
 import { ComicReader } from './pages/ComicReader'
 import { ImageViewer } from './pages/ImageViewer'
+import { HtmlViewer } from './pages/HtmlViewer'
 import { BrowserPage } from './pages/BrowserPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { TransferBanner } from './components/TransferBanner'
@@ -110,6 +111,11 @@ export function App(): JSX.Element {
       api.on('evt:command', ({ command }) => {
         // 鼠标侧键返回由浏览页自行处理
         if (command === 'browse-back') return
+        if (command === 'html-close') {
+          const state = useApp.getState()
+          if (state.viewer?.kind === 'html') state.closeViewer()
+          return
+        }
         // 托盘播放控制：无会话时静默忽略，不打扰用户
         if (command === 'player-toggle') {
           const player = usePlayer.getState()
@@ -202,6 +208,8 @@ export function App(): JSX.Element {
           <NovelReader key={`novel|${viewer.connId}|${viewer.path}`} target={viewer} />
         ) : viewer.kind === 'comic' ? (
           <ComicReader key={`comic|${viewer.connId}|${viewer.path}`} target={viewer} />
+        ) : viewer.kind === 'html' ? (
+          <HtmlViewer key={`html|${viewer.connId}|${viewer.path}`} target={viewer} />
         ) : (
           <ImageViewer key={`image|${viewer.connId}|${viewer.path}`} target={viewer} />
         )

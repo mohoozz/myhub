@@ -1591,6 +1591,10 @@ button {
   cursor: default;
 }
 
+.ctxmenu .mi.danger {
+  color: var(--danger);
+}
+
 .ctxmenu .mi.danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
@@ -2369,6 +2373,68 @@ button:disabled.pressed,
   font-size: 12px;
 }
 
+/* 网页预览：iframe 铺满查看器，加载遮罩与失败态居中显示 */
+.html-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--page-bg);
+}
+
+.html-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+  background: var(--page-bg);
+}
+
+.html-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--page-bg);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.html-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.html-error-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.html-error-message {
+  max-width: 520px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.html-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .viewer-loading,
 .viewer-more {
   padding: 14px;
@@ -3125,6 +3191,42 @@ button:disabled.pressed,
   align-items: center;
   gap: 2px;
   flex: none;
+}
+
+.mini-volume {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mini-volume-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.mini-volume input[type='range'] {
+  width: 68px;
+  height: 32px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.mini-volume-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .player-layer.mini .pbtn {

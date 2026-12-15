@@ -116,6 +116,10 @@ const api: MyHubApi = {
     copyImage: (dataUrl) => invoke('files:copyImage', { dataUrl }),
     saveImage: (dataUrl, defaultName) => invoke('files:saveImage', { dataUrl, defaultName })
   },
+  htmlPreview: {
+    open: (connId, path) => invoke('htmlPreview:open', { connId, path }),
+    close: (id) => invoke('htmlPreview:close', { id })
+  },
   novel: {
     open: (connId, path) => invoke('novel:open', { connId, path }),
     rebuild: (connId, path) => invoke('novel:rebuild', { connId, path }),

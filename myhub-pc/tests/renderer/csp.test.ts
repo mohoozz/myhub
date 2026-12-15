@@ -27,4 +27,13 @@ describe('renderer CSP', () => {
     expect(sources).not.toContain('http:')
     expect(sources).not.toContain('*')
   })
+
+  it('frame-src 允许回环预览服务且不放开任意公网 http 源', () => {
+    const frame = directive('frame-src')
+    expect(frame).toContain("'self'")
+    expect(frame).toContain('http://127.0.0.1:*')
+    const sources = frame.split(/\s+/).filter(Boolean)
+    expect(sources).not.toContain('http:')
+    expect(sources).not.toContain('*')
+  })
 })

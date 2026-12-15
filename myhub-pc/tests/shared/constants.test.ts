@@ -22,6 +22,8 @@ describe('mediaTypeOf', () => {
     expect(mediaTypeOf('book.zip')).toBe('comic')
     expect(mediaTypeOf('cover.JPG')).toBe('image')
     expect(mediaTypeOf('notes.txt')).toBe('text')
+    expect(mediaTypeOf('index.html')).toBe('html')
+    expect(mediaTypeOf('page.HTM')).toBe('html')
     expect(mediaTypeOf('archive.7z')).toBe('other')
   })
 

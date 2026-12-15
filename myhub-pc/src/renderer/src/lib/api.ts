@@ -50,6 +50,9 @@ export const api = {
   get files() {
     return bridge().files
   },
+  get htmlPreview() {
+    return bridge().htmlPreview
+  },
   get favorites() {
     return bridge().favorites
   },

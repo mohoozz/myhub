@@ -763,6 +763,12 @@ export function SettingsPage(): JSX.Element {
                   onChange={(next) => void setSetting('browse.fileNameLines', next)}
                   format={(next) => `${next} 行`}
                 />
+                <ToggleRow
+                  label="加载封面"
+                  hint="默认关闭，列表只显示文件类型图标；开启后按需加载图片与音视频封面"
+                  value={settings['browse.loadCovers']}
+                  onChange={(next) => void setSetting('browse.loadCovers', next)}
+                />
                 <SegRow
                   label="进度显示"
                   hint="浏览与「正在阅读」页共用；进度条按文件总长显示，长内容更易判断"

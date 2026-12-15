@@ -21,7 +21,9 @@ import { createTray, destroyTray, refreshTray } from '../window/tray'
 import { watchDisplays } from '../window/display'
 import { registerAppProtocol } from './protocol'
 import { players } from '../player/player-service'
+import { covers } from '../services/cover-service'
 import { browsers } from '../browser/browser-service'
+import { htmlPreviews } from '../html-preview/service'
 import { cacheManager } from '../cache/cache-runtime'
 import { mediaIndex } from '../cache/media-index'
 import { downloads } from '../services/download-service'
@@ -193,6 +195,8 @@ export async function bootstrap(): Promise<void> {
     globalShortcut.unregisterAll()
     // 播放会话终止彻底：杀子进程 + 掐请求 + 注销代理会话（§4.1）
     void players.dispose()
+    void covers.dispose()
+    void htmlPreviews.dispose()
     downloads.dispose()
     browsers.flushSession()
     mediaIndex.flush()
