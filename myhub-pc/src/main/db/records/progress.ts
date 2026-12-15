@@ -156,6 +156,11 @@ export function renameProgressPath(
   from: string,
   to: string
 ): number {
+  // 目标路径若残留旧记录（已不存在文件的历史进度），先清理，避免唯一索引冲突中断改名
+  db.prepare(
+    `DELETE FROM readingProgress
+     WHERE connectionID = ? AND (filePath = ? OR filePath LIKE ? ESCAPE '\\')`
+  ).run(connectionID, to, `${escapeLike(to)}/%`)
   const exact = db
     .prepare(
       'UPDATE readingProgress SET filePath = ?, updatedAt = ? WHERE connectionID = ? AND filePath = ?'

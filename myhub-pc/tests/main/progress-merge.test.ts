@@ -118,6 +118,16 @@ describe('阅读进度记录合并', () => {
     expect(progressOf(db, 'c1', '/videos/a.mp4')).toBeNull()
   })
 
+  it('目标路径残留旧记录时先清理再迁移，避免唯一索引冲突', () => {
+    writeProgress(db, '/videos/a.mp4', 0.6)
+    writeProgress(db, '/movies/a.mp4', 0.1)
+
+    const changed = renameProgressPath(db, 'c1', '/videos/a.mp4', '/movies/a.mp4')
+    expect(changed).toBe(1)
+    expect(progressOf(db, 'c1', '/movies/a.mp4')?.percent).toBe(0.6)
+    expect(progressOf(db, 'c1', '/videos/a.mp4')).toBeNull()
+  })
+
   it('删除目录时连同子项一起清理', () => {
     writeProgress(db, '/videos/a.mp4', 0.3)
     writeProgress(db, '/videos/sub/b.mp4', 0.4)

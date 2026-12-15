@@ -42,6 +42,13 @@ export function fileNameOf(path: string): string {
   return normalized.slice(normalized.lastIndexOf('/') + 1)
 }
 
+/** 文件/目录移动或重命名后，把落在 from（或其子路径）下的 path 映射到 to */
+export function remapPath(path: string, from: string, to: string): string {
+  if (path === from) return to
+  if (path.startsWith(`${from}/`)) return `${to}${path.slice(from.length)}`
+  return path
+}
+
 export function extensionOf(name: string): string {
   const index = name.lastIndexOf('.')
   if (index <= 0 || index === name.length - 1) return ''

@@ -6,6 +6,7 @@ import {
   joinPath,
   normalizeVirtualPath,
   parentPath,
+  remapPath,
   segmentsOf
 } from '@main/storage/path'
 import { StorageError } from '@main/storage/errors'
@@ -47,5 +48,12 @@ describe('path helpers', () => {
   it('isRootPath', () => {
     expect(isRootPath('/')).toBe(true)
     expect(isRootPath('/a')).toBe(false)
+  })
+
+  it('remapPath 只改写精确路径或子路径', () => {
+    expect(remapPath('/videos/a.mp4', '/videos/a.mp4', '/movies/a.mp4')).toBe('/movies/a.mp4')
+    expect(remapPath('/videos/sub/a.mp4', '/videos', '/movies')).toBe('/movies/sub/a.mp4')
+    expect(remapPath('/videos2/a.mp4', '/videos', '/movies')).toBe('/videos2/a.mp4')
+    expect(remapPath('/videos/a.mp4', '/other', '/movies')).toBe('/videos/a.mp4')
   })
 })

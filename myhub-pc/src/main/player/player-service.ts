@@ -34,7 +34,13 @@ import { covers } from '../services/cover-service'
 import { directories } from '../services/directory-service'
 import { images } from '../services/image-service'
 import { getAppPaths } from '../app/paths'
-import { normalizeVirtualPath, parentPath, fileNameOf, extensionOf } from '../storage/path'
+import {
+  normalizeVirtualPath,
+  parentPath,
+  fileNameOf,
+  extensionOf,
+  remapPath as remapVirtualPath
+} from '../storage/path'
 import { broadcast } from '../ipc/events'
 import { logger } from '../utils/logger'
 import { clearBinaryCache, hasBinary, missingBinaryMessage, resolveBinary } from './binaries'
@@ -1085,6 +1091,55 @@ class PlayerService {
     context.session.subtitleTracks.push(track)
     broadcast('evt:player-session', context.session)
     return track
+  }
+
+  /**
+   * 文件/目录移动或重命名后同步活动会话路径（含字节源与下一项）。
+   * 否则后续进度上报仍按旧路径 UPSERT，会在改名后的新记录之外再生成一条旧路径记录。
+   * notify=false 时只更新主进程内部路径（移动文件由渲染层 close 流程停止 mini）。
+   */
+  remapPath(connId: string, from: string, to: string, notify = true): void {
+    const context = this.current
+    if (!context || context.session.connId !== connId) return
+    const session = context.session
+    let changed = false
+    const mapped = remapVirtualPath(session.path, from, to)
+    if (mapped !== session.path) {
+      session.path = mapped
+      const name = fileNameOf(mapped)
+      const baseName = name.replace(/\.[^.]+$/, '')
+      const [author, ...titleParts] = baseName.split(' - ')
+      session.name = name
+      session.title = titleParts.length > 0 ? titleParts.join(' - ') : baseName
+      if (titleParts.length > 0 && author) session.author = author
+      else delete session.author
+      context.proxySession.name = name
+      context.reader.setPath(mapped)
+      changed = true
+    }
+    if (session.next && session.next.connId === connId) {
+      const nextPath = remapVirtualPath(session.next.path, from, to)
+      if (nextPath !== session.next.path) {
+        session.next.path = nextPath
+        session.next.name = fileNameOf(nextPath)
+        changed = true
+      }
+    }
+    if (!changed) return
+    if (notify) broadcast('evt:player-session', session)
+    logger.info('player', `播放会话路径已同步：${session.path}`)
+  }
+
+  /** 文件被删除（含跨源移动后源文件移除）时终止指向它的会话，避免旧路径再次写回阅读记录 */
+  closeIfRemoved(connId: string, paths: readonly string[]): void {
+    const context = this.current
+    if (!context || context.session.connId !== connId) return
+    const path = context.session.path
+    const removed = paths.some((raw) => {
+      const clean = normalizeVirtualPath(raw)
+      return clean === '/' || path === clean || path.startsWith(`${clean}/`)
+    })
+    if (removed) void this.close()
   }
 
   saveProgress(progress: PlayerProgress): void {

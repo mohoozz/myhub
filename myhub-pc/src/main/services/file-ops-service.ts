@@ -22,6 +22,7 @@ import { collectBytes, streamOf } from '../utils/bytes'
 import { logger } from '../utils/logger'
 import { transfers, type TransferTracker } from '../utils/transfer'
 import { broadcast } from '../ipc/events'
+import { players } from '../player/player-service'
 import { connections } from './connection-service'
 import { directories } from './directory-service'
 import { favorites } from './favorite-service'
@@ -312,6 +313,7 @@ class FileOpsService {
     }
     renameProgressPath(database.connection, connId, source, target)
     favorites.renamePath(connId, source, target)
+    players.remapPath(connId, source, target)
     broadcast('evt:progress-changed', { connId, path: target })
     this.refresh(connId, dir)
     if (info.isDir) this.refresh(connId, source)
@@ -395,6 +397,9 @@ class FileOpsService {
             }
             renameProgressPath(database.connection, connId, source, dest)
             favorites.renamePath(connId, source, dest)
+            // 不同步广播新会话路径：渲染层移动成功后按源路径 handleRemovedMedia 停止 mini，
+            // 关闭时的最后一次进度上报由主进程按已同步的新路径写回同一条记录
+            players.remapPath(connId, source, dest, false)
             progressChanged = true
           } else {
             await withTransientRetry(() => srcAdapter.copy(source, dest))
@@ -406,6 +411,7 @@ class FileOpsService {
             await withTransientRetry(() => srcAdapter.remove(source))
             deleteProgressPath(database.connection, connId, source)
             favorites.removePath(connId, source)
+            players.closeIfRemoved(connId, [source])
             progressChanged = true
           }
           count += 1
@@ -466,6 +472,12 @@ class FileOpsService {
       favorites.removePath(connId, item.originalPath)
       // 删除（含移入回收站）即同步阅读记录：重新出现的文件不会有旧进度
       progressRemoved += deleteProgressPath(database.connection, connId, item.originalPath)
+    }
+    if (result.trashed.length > 0) {
+      players.closeIfRemoved(
+        connId,
+        result.trashed.map((item) => item.originalPath)
+      )
     }
     if (progressRemoved > 0) broadcast('evt:progress-changed', { connId })
     const dirs = new Set(paths.map((path) => parentPath(normalizeVirtualPath(path))))

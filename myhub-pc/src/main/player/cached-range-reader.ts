@@ -51,7 +51,10 @@ export function segmentWindow(index: number, segmentSize: number, size: number):
 export class CachedRangeReader {
   private readonly adapter: StorageAdapter
   private readonly connId: string
+  /** 会话起始路径：仅用于缓存键，移动/重命名后保持不变以复用已缓存分片 */
   private readonly path: string
+  /** 当前文件位置：移动/重命名后由 setPath 更新，实际读取走这里 */
+  private sourcePath: string
   private readonly size: number
   private readonly fingerprint: string
   private readonly cache: SegmentCache
@@ -70,6 +73,7 @@ export class CachedRangeReader {
     this.adapter = options.adapter
     this.connId = options.connId
     this.path = options.path
+    this.sourcePath = options.path
     this.size = Math.max(0, options.size)
     this.fingerprint = options.fingerprint
     this.cache = options.cache
@@ -89,6 +93,11 @@ export class CachedRangeReader {
    */
   get cacheKey(): string {
     return cacheKeyOf(this.connId, this.path, this.fingerprint)
+  }
+
+  /** 文件移动/重命名后同步字节源路径（缓存键沿用原路径，不丢已缓存分片） */
+  setPath(path: string): void {
+    this.sourcePath = path
   }
 
   cancel(): void {
@@ -130,7 +139,7 @@ export class CachedRangeReader {
       if (end < start) return Buffer.alloc(0)
       const pieces: Buffer[] = []
       let received = 0
-      for await (const chunk of this.adapter.readRange(this.path, {
+      for await (const chunk of this.adapter.readRange(this.sourcePath, {
         start,
         end,
         signal: this.controller.signal,
@@ -215,7 +224,7 @@ export class CachedRangeReader {
     this.assertActive()
     if (this.size <= 0) {
       // 大小未知：退化为直读，不落分片缓存
-      for await (const chunk of this.adapter.readRange(this.path, {
+      for await (const chunk of this.adapter.readRange(this.sourcePath, {
         start: Math.max(0, start),
         ...(end >= 0 ? { end } : {}),
         signal: this.controller.signal,
