@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { usePlayer } from '../store/player-store'
+import { useApp } from '../store/app-store'
 
 /**
  * Windows / Linux 自绘窗口按钮（最小化 / 最大化 / 关闭）。
@@ -18,6 +19,8 @@ export function WindowControls(): JSX.Element | null {
   const playerFull = usePlayer(
     (state) => state.session !== null && !state.floating && state.mode === 'full'
   )
+  // 阅读器（文本 / 小说 / 漫画 / 网页 / 图片）铺满整窗，由阅读器自己的顶栏提供返回/关闭
+  const viewer = useApp((state) => state.viewer !== null)
   // 整窗播放页（全屏页 / 悬浮小窗）使用深色按钮；mini 播放条时页面仍是亮色
   const dark = usePlayer(
     (state) => state.session !== null && (state.floating || state.mode === 'full')
@@ -32,7 +35,7 @@ export function WindowControls(): JSX.Element | null {
     return api.on('evt:window-state', ({ maximized: value }) => setMaximized(value))
   }, [isMac])
 
-  if (isMac || fullscreen || playerFull) return null
+  if (isMac || fullscreen || playerFull || viewer) return null
 
   return (
     <div className={dark ? 'win-controls dark' : 'win-controls'}>

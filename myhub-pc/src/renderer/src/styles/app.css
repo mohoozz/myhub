@@ -2407,13 +2407,9 @@ button:disabled.pressed,
   -webkit-app-region: drag;
 }
 
-/* 查看器覆盖整个窗口，顶部条需要给右上角自绘窗口按钮让位 */
+/* 查看器覆盖整个窗口，顶部条为 macOS 原生交通灯让位（Windows 已隐藏自绘窗口按钮） */
 .viewer-bar.mac {
   padding-left: 84px;
-}
-
-.viewer-bar:not(.mac) {
-  padding-right: 148px;
 }
 
 .viewer-bar button,
@@ -2782,7 +2778,7 @@ button:disabled.pressed,
 .p-bottom {
   bottom: 0;
   padding: 0 14px 12px;
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.78), transparent);
+  background: #000;
 }
 
 .p-top.hidden,
@@ -3507,10 +3503,6 @@ html.player-overlay #root {
   padding-left: 84px;
 }
 
-.novel-topbar:not(.mac) {
-  padding-right: 148px;
-}
-
 .novel-topbar button,
 .novel-topbar input {
   -webkit-app-region: no-drag;
@@ -4073,10 +4065,6 @@ html.player-overlay #root {
 
 .comic-topbar.mac {
   padding-left: 84px;
-}
-
-.comic-topbar:not(.mac) {
-  padding-right: 148px;
 }
 
 .comic-topbar .cbtn {
