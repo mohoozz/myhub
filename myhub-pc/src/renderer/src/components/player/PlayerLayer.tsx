@@ -71,6 +71,31 @@ export function PlayerLayer(): JSX.Element | null {
   const floatSlotRef = useRef<HTMLDivElement>(null)
   const fastRef = useRef(false)
   const [volumeDragging, setVolumeDragging] = useState(false)
+  const [volumeWheelTip, setVolumeWheelTip] = useState(false)
+  const [volumeHovered, setVolumeHovered] = useState(false)
+  const wheelTipTimer = useRef<number | null>(null)
+  const lastVolumeRef = useRef(volume)
+
+  useEffect(
+    () => () => {
+      if (wheelTipTimer.current !== null) window.clearTimeout(wheelTipTimer.current)
+    },
+    []
+  )
+
+  // 音量变化（滚轮 / 快捷键 / 原生滑块）时在 mini 播放条上短暂显示百分比气泡；
+  // 拖动滑块的场景由 volumeDragging 控制，不在这里重复触发
+  useEffect(() => {
+    if (lastVolumeRef.current === volume) return
+    lastVolumeRef.current = volume
+    if (mode !== 'mini' || floating || volumeDragging) return
+    setVolumeWheelTip(true)
+    if (wheelTipTimer.current !== null) window.clearTimeout(wheelTipTimer.current)
+    wheelTipTimer.current = window.setTimeout(() => {
+      wheelTipTimer.current = null
+      setVolumeWheelTip(false)
+    }, 1200)
+  }, [volume, mode, floating, volumeDragging])
 
   useEffect(() => {
     initPlayerBridge()
@@ -381,7 +406,11 @@ export function PlayerLayer(): JSX.Element | null {
             </div>
           </div>
           <div className="mini-actions">
-            <div className="mini-volume">
+            <div
+              className="mini-volume"
+              onMouseEnter={() => setVolumeHovered(true)}
+              onMouseLeave={() => setVolumeHovered(false)}
+            >
               <button
                 type="button"
                 className="pbtn"
@@ -402,7 +431,6 @@ export function PlayerLayer(): JSX.Element | null {
                   step={0.01}
                   value={muted ? 0 : volume}
                   aria-label="音量"
-                  title={`音量 ${Math.round((muted ? 0 : volume) * 100)}%`}
                   onClick={(event) => event.stopPropagation()}
                   onPointerDown={(event) => {
                     event.stopPropagation()
@@ -410,7 +438,7 @@ export function PlayerLayer(): JSX.Element | null {
                   }}
                   onChange={(event) => usePlayer.getState().setVolume(Number(event.target.value))}
                 />
-                {volumeDragging ? (
+                {volumeDragging || volumeWheelTip || volumeHovered ? (
                   <span className="mini-volume-tip">{Math.round((muted ? 0 : volume) * 100)}%</span>
                 ) : null}
               </div>

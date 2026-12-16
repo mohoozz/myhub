@@ -33,11 +33,13 @@ export function ContextMenu({ x, y, entries, onClose }: ContextMenuProps): JSX.E
   useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
-    const rect = element.getBoundingClientRect()
+    const width = element.offsetWidth
+    const height = element.offsetHeight
     const margin = 8
-    const left = Math.min(x, window.innerWidth - rect.width - margin)
-    const top =
-      y + rect.height > window.innerHeight - margin ? Math.max(margin, y - rect.height) : y
+    const maxLeft = Math.max(margin, window.innerWidth - width - margin)
+    const maxTop = Math.max(margin, window.innerHeight - height - margin)
+    const left = Math.max(margin, Math.min(x, maxLeft))
+    const top = Math.max(margin, Math.min(y, maxTop))
     setPosition({ left, top })
   }, [x, y])
 
