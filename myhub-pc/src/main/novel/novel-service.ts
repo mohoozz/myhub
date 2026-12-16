@@ -7,7 +7,7 @@
  * - 锚点一步定位：按章内字符偏移返回，渲染层换算页码，不依赖「先跳章再定位」两步时序。
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   NovelAnchor,
@@ -58,7 +58,6 @@ import { broadcast } from '../ipc/events'
 import { extensionOf, fileNameOf, normalizeVirtualPath } from '../storage/path'
 import type { StorageAdapter } from '../storage/types'
 
-const SNIFF_TAIL_TRIM = 4
 const IMAGE_LIMIT = 12 * 1024 * 1024
 const BYTE_ANCHOR_LIMIT = 8 * 1024 * 1024
 
@@ -216,12 +215,7 @@ class NovelService {
   ): Promise<NovelBook> {
     const sniffLength = Math.min(size, ENCODING_SNIFF_BYTES)
     const head = await this.readBytes(adapter, path, 0, Math.max(0, sniffLength - 1))
-    const truncated = size > sniffLength
-    const encoding = detectEncoding(
-      truncated && head.length > SNIFF_TAIL_TRIM
-        ? head.subarray(0, head.length - SNIFF_TAIL_TRIM)
-        : head
-    )
+    const encoding = detectEncoding(head)
     const contentStart = bomLength(head)
     const scanner = new ByteLineScanner(encoding)
     const collector = new CandidateCollector()
@@ -269,6 +263,7 @@ class NovelService {
       gallery: false
     }
     writeNovelIndex(database.connection, connId, path, size, modTime, payload)
+    this.clearChapterCache(connId, path)
     logger.info(
       'novel-index',
       `已建 txt 索引 ${path}（${chapters.length} 章，${detection.ruleID}，${encoding}）`
@@ -507,6 +502,24 @@ class NovelService {
 
   private chapterCacheFile(connId: string, path: string, index: number): string {
     return join(this.chapterDir(connId, path), `chapter-${index}.json`)
+  }
+
+  /** 重建索引时清掉旧章节缓存，避免沿用旧编码解码出的乱码内容 */
+  private clearChapterCache(connId: string, path: string): void {
+    try {
+      rmSync(this.chapterDir(connId, path), { recursive: true, force: true })
+    } catch {
+      // 清理失败不阻塞打开
+    }
+    const legacy = this.legacyBookDir(connId, path)
+    if (!existsSync(legacy)) return
+    try {
+      for (const name of readdirSync(legacy)) {
+        if (/^chapter-\d+\.json$/.test(name)) rmSync(join(legacy, name), { force: true })
+      }
+    } catch {
+      // 忽略单个文件清理失败
+    }
   }
 
   private readChapterCache(

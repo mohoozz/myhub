@@ -63,10 +63,11 @@ function buildMenu(): Menu {
     },
     { type: 'separator' },
     {
-      label: '桌面通知',
-      type: 'checkbox',
-      checked: settings.get('notifications.enabled'),
-      click: (item) => settings.set('notifications.enabled', item.checked)
+      label: `桌面通知：${settings.get('notifications.enabled') ? '已开启' : '已关闭'}`,
+      click: () => {
+        settings.set('notifications.enabled', !settings.get('notifications.enabled'))
+        refreshTray()
+      }
     },
     {
       label: '设置…',

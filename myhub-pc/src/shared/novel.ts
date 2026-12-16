@@ -6,8 +6,11 @@ import type { TextEncoding } from './types'
 
 export type NovelFormat = 'txt' | 'epub'
 
-/** 索引结构版本：v2 起超长章节按 `TEXT_CHUNK_BYTES` 切块（§14.11） */
-export const NOVEL_INDEX_VERSION = 2
+/**
+ * 索引结构版本：v2 起超长章节按 `TEXT_CHUNK_BYTES` 切块（§14.11）；
+ * v3 修正截断嗅探块的编码误判，旧索引需重建
+ */
+export const NOVEL_INDEX_VERSION = 3
 
 /**
  * epub 图集判定算法版本：旧版按「每章 ≥3 图」判断，逐页一图的漫画会漏判成小说。

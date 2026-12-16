@@ -158,7 +158,6 @@ interface PlayerUiState {
   showFeedback(icon: IconName | undefined, text: string, hint?: string): void
   pokeChrome(): void
   toggleChrome(): void
-  touchChrome(): void
   report(kind: PlayerReportKind, extra?: Partial<PlayerState>): void
   videoTime(currentTime: number, bufferedEnd: number): void
   videoPlay(): void
@@ -176,7 +175,6 @@ let videoElement: HTMLVideoElement | null = null
 let sourceOffset = 0
 let feedbackSeed = 0
 let feedbackTimer: number | null = null
-let chromeTimer: number | null = null
 let lockHintTimer: number | null = null
 let lastTimeReportAt = 0
 let lastProgressAt = 0
@@ -187,7 +185,6 @@ let pendingOpen = 0
 let fallbackTriedKey: string | null = null
 let fallbackPending = false
 
-const CHROME_IDLE_MS = 3000
 const TIME_REPORT_MS = 1000
 const PROGRESS_SAVE_MS = 10_000
 const REMUX_PREROLL = 2
@@ -342,25 +339,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       .catch(() => undefined)
   }
 
-  const stopChromeTimer = (): void => {
-    if (chromeTimer !== null) window.clearTimeout(chromeTimer)
-    chromeTimer = null
-  }
-
-  const scheduleChromeHide = (): void => {
-    stopChromeTimer()
-    const state = get()
-    if (state.locked || state.mode !== 'full') return
-    if (state.status?.phase !== 'playing') return
-    chromeTimer = window.setTimeout(() => {
-      chromeTimer = null
-      const current = get()
-      if (current.status?.phase === 'playing' && !current.locked) {
-        set({ chromeVisible: false })
-      }
-    }, CHROME_IDLE_MS)
-  }
-
   const applySessionExtras = (session: PlayerSession): void => {
     if (preparedSessionId === session.id) return
     preparedSessionId = session.id
@@ -386,7 +364,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
 
   const resetPlayer = (): void => {
     if (feedbackTimer !== null) window.clearTimeout(feedbackTimer)
-    stopChromeTimer()
     if (lockHintTimer !== null) window.clearTimeout(lockHintTimer)
     feedbackTimer = null
     lockHintTimer = null
@@ -614,7 +591,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       const video = videoElement
       if (!video) return
       void video.play().catch((error: unknown) => get().videoError(errorText(error)))
-      get().pokeChrome()
     },
 
     pause() {
@@ -625,8 +601,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         return
       }
       videoElement?.pause()
-      stopChromeTimer()
-      set({ chromeVisible: true })
     },
 
     async seekTo(target, hint) {
@@ -672,7 +646,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         get().videoError(errorText(error))
       }
       get().showFeedback('forward', formatDuration(clamped), hint)
-      get().pokeChrome()
     },
 
     seekBy(delta) {
@@ -728,12 +701,10 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         return
       }
       const wasFullscreen = get().fullscreen
-      stopChromeTimer()
       set({ mode, chromeVisible: true, ...(mode === 'full' ? {} : { fullscreen: false }) })
       if (mode !== 'full' && wasFullscreen) {
         void api.player.setFullscreen(false).catch(() => undefined)
       }
-      if (mode === 'full') scheduleChromeHide()
       rememberMode(mode)
     },
 
@@ -762,7 +733,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
 
     toggleLock() {
       const locked = !get().locked
-      stopChromeTimer()
       set({ locked, chromeVisible: !locked, lockHint: locked })
       if (lockHintTimer !== null) window.clearTimeout(lockHintTimer)
       lockHintTimer = null
@@ -797,8 +767,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       if (previous) void api.player.setFullscreen(false).catch(() => undefined)
       if (get().session && useApp.getState().settings['player.exitFullscreenToMini']) {
         get().setMode('mini')
-      } else {
-        get().pokeChrome()
       }
     },
 
@@ -934,9 +902,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     },
 
     pokeChrome() {
-      stopChromeTimer()
       if (!get().chromeVisible) set({ chromeVisible: true })
-      scheduleChromeHide()
     },
 
     toggleChrome() {
@@ -945,20 +911,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         state.showLockHint()
         return
       }
-      if (state.chromeVisible) {
-        stopChromeTimer()
-        set({ chromeVisible: false })
-      } else {
-        set({ chromeVisible: true })
-        scheduleChromeHide()
-      }
-    },
-
-    touchChrome() {
-      const state = get()
-      if (state.locked || state.mode !== 'full' || !state.chromeVisible) return
-      stopChromeTimer()
-      scheduleChromeHide()
+      set({ chromeVisible: !state.chromeVisible })
     },
 
     report,
@@ -988,7 +941,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     videoPlay() {
       set({ desiredPlay: true })
       report('playing', { currentTime: absoluteTime() })
-      get().pokeChrome()
     },
 
     videoPause() {
@@ -997,8 +949,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       set({ desiredPlay: false })
       report('pause', { currentTime: absoluteTime() })
       saveProgress()
-      stopChromeTimer()
-      set({ chromeVisible: true })
     },
 
     videoWaiting() {
@@ -1018,7 +968,6 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     videoEnded() {
       saveProgress(true)
       set({ desiredPlay: false, chromeVisible: true, nextDismissed: false })
-      stopChromeTimer()
       report('ended', { currentTime: get().duration })
     },
 
@@ -1126,7 +1075,6 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
         usePlayer.setState({ pendingResume: false, seekPending: false })
         void videoElement.play().catch(() => undefined)
       }
-      usePlayer.getState().pokeChrome()
     }
     if (status.phase === 'ended') {
       usePlayer.setState({ chromeVisible: true, nextDismissed: false })
@@ -1147,8 +1095,6 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
       const state = usePlayer.getState()
       if (state.session && useApp.getState().settings['player.exitFullscreenToMini']) {
         state.setMode('mini')
-      } else {
-        state.pokeChrome()
       }
     }
   })

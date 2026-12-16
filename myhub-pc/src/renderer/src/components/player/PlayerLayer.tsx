@@ -463,7 +463,6 @@ export function PlayerLayer(): JSX.Element | null {
       ) : (
         <div
           className="player-full"
-          onMouseMove={() => usePlayer.getState().touchChrome()}
           onClick={onSurfaceClick}
           onDoubleClick={() => {
             const state = usePlayer.getState()
