@@ -31,6 +31,8 @@ const api: MyHubApi = {
     pathForFile: (file) =>
       webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]),
     pickDirectory: () => invoke('app:pickDirectory'),
+    setStoragePaths: (patch) => invoke('app:setStoragePaths', patch),
+    relaunch: () => invoke('app:relaunch'),
     revealPath: (path) => invoke('app:revealPath', { path }),
     openLogsDir: () => invoke('app:openLogsDir'),
     openDataDir: () => invoke('app:openDataDir'),
@@ -54,6 +56,7 @@ const api: MyHubApi = {
     resume: (id) => invoke('downloads:resume', { id }),
     cancel: (id) => invoke('downloads:cancel', { id }),
     retry: (id) => invoke('downloads:retry', { id }),
+    redownload: (id) => invoke('downloads:redownload', { id }),
     remove: (id) => invoke('downloads:remove', { id }),
     clearFinished: () => invoke('downloads:clearFinished'),
     reveal: (id) => invoke('downloads:reveal', { id }),

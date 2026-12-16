@@ -8,11 +8,22 @@ interface ModalProps {
   wide?: boolean
   /** 确认框等短内容用窄版，避免正文被拉成一大片空白 */
   narrow?: boolean
+  /** 阻断式弹窗：忽略 Esc 与遮罩点击，只能通过界面按钮关闭 */
+  blocking?: boolean
   onClose: () => void
 }
 
-export function Modal({ title, children, footer, wide, narrow, onClose }: ModalProps): JSX.Element {
+export function Modal({
+  title,
+  children,
+  footer,
+  wide,
+  narrow,
+  blocking,
+  onClose
+}: ModalProps): JSX.Element {
   useEffect(() => {
+    if (blocking) return
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.stopPropagation()
@@ -21,13 +32,13 @@ export function Modal({ title, children, footer, wide, narrow, onClose }: ModalP
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  }, [onClose, blocking])
 
   return createPortal(
     <div
       className="modal-mask"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (!blocking && event.target === event.currentTarget) onClose()
       }}
     >
       <div

@@ -56,6 +56,8 @@ import type {
   SecurityStatus,
   SortPreference,
   StatResult,
+  StorageMigrationProgress,
+  StoragePathsChangeResult,
   TextChunk,
   TextEncoding,
   TransferState,
@@ -160,6 +162,13 @@ export interface IpcRequests {
   'app:toggleMaximizeWindow': { req: void; res: void }
   'app:windowState': { req: void; res: { maximized: boolean } }
   'app:pickDirectory': { req: void; res: string | null }
+  /** 修改数据/缓存目录（写入 bootstrap.json，重启生效）；null 表示恢复默认 */
+  'app:setStoragePaths': {
+    req: { dataDir?: string | null; cacheDir?: string | null }
+    res: StoragePathsChangeResult
+  }
+  /** 重启应用（使新的数据/缓存目录生效） */
+  'app:relaunch': { req: void; res: void }
   'app:revealPath': { req: { path: string }; res: void }
   'app:openLogsDir': { req: void; res: void }
   'app:openDataDir': { req: void; res: void }
@@ -187,6 +196,7 @@ export interface IpcRequests {
   'downloads:resume': { req: { id: string }; res: void }
   'downloads:cancel': { req: { id: string }; res: void }
   'downloads:retry': { req: { id: string }; res: void }
+  'downloads:redownload': { req: { id: string }; res: void }
   'downloads:remove': { req: { id: string }; res: void }
   'downloads:clearFinished': { req: void; res: { removed: number } }
   'downloads:reveal': { req: { id: string }; res: void }
@@ -514,6 +524,8 @@ export interface IpcEvents {
   }
   /** 自动更新状态（检查 / 下载进度 / 可安装） */
   'evt:update-status': UpdateCheckResult
+  /** 数据/缓存目录迁移进度（阻断式进度框） */
+  'evt:storage-migration': StorageMigrationProgress
 }
 
 export type IpcEventChannel = keyof IpcEvents
@@ -527,6 +539,8 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'app:toggleMaximizeWindow',
   'app:windowState',
   'app:pickDirectory',
+  'app:setStoragePaths',
+  'app:relaunch',
   'app:revealPath',
   'app:openLogsDir',
   'app:openDataDir',
@@ -548,6 +562,7 @@ export const IPC_REQUEST_CHANNELS: readonly IpcRequestChannel[] = [
   'downloads:resume',
   'downloads:cancel',
   'downloads:retry',
+  'downloads:redownload',
   'downloads:remove',
   'downloads:clearFinished',
   'downloads:reveal',
@@ -701,7 +716,8 @@ export const IPC_EVENT_CHANNELS: readonly IpcEventChannel[] = [
   'evt:browser-command',
   'evt:downloads',
   'evt:display-changed',
-  'evt:update-status'
+  'evt:update-status',
+  'evt:storage-migration'
 ]
 
 /** main 侧处理器签名：请求 → 业务结果（抛错由 withInvoke 统一转 IpcOutcome） */
@@ -723,6 +739,11 @@ export interface MyHubApi {
     /** 拖拽上传取本地绝对路径（preload 内 `webUtils.getPathForFile`，渲染层不接触 Node） */
     pathForFile(file: unknown): string
     pickDirectory(): Promise<IpcOutcome<string | null>>
+    setStoragePaths(patch: {
+      dataDir?: string | null
+      cacheDir?: string | null
+    }): Promise<IpcOutcome<StoragePathsChangeResult>>
+    relaunch(): Promise<IpcOutcome<void>>
     revealPath(path: string): Promise<IpcOutcome<void>>
     openLogsDir(): Promise<IpcOutcome<void>>
     openDataDir(): Promise<IpcOutcome<void>>
@@ -746,6 +767,7 @@ export interface MyHubApi {
     resume(id: string): Promise<IpcOutcome<void>>
     cancel(id: string): Promise<IpcOutcome<void>>
     retry(id: string): Promise<IpcOutcome<void>>
+    redownload(id: string): Promise<IpcOutcome<void>>
     remove(id: string): Promise<IpcOutcome<void>>
     clearFinished(): Promise<IpcOutcome<{ removed: number }>>
     reveal(id: string): Promise<IpcOutcome<void>>

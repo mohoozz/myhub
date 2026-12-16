@@ -21,6 +21,8 @@ export interface DownloadTaskView {
   /** 远端文件大小；0 表示未知 */
   total: number
   error?: string
+  /** 已完成任务的本地文件缺失（外部移动/删除）；仅运行时检测，不落库 */
+  fileMissing?: boolean
   createdAt: number
   updatedAt: number
 }

@@ -32,10 +32,13 @@ const failed = new Map<string, number>()
 const resolved = new Map<string, string | null>()
 const RESOLVED_LIMIT = 2000
 let cachedDir: string | null = null
+let cachedRoot = ''
 
 function dirOf(): string {
-  if (!cachedDir) {
-    cachedDir = join(getAppPaths().cacheDir, 'favicons')
+  const root = getAppPaths().cacheDir
+  if (!cachedDir || cachedRoot !== root) {
+    cachedRoot = root
+    cachedDir = join(root, 'favicons')
     mkdirSync(cachedDir, { recursive: true })
   }
   return cachedDir

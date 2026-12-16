@@ -50,7 +50,7 @@ function buildMenu(): Menu {
       click: () => broadcast('evt:command', { command: 'player-next' })
     },
     {
-      label: '离线下载队列…',
+      label: '下载队列…',
       click: () => {
         const window = getMainWindow()
         if (window && !window.isDestroyed()) {

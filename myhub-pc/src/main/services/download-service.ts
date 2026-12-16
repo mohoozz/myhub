@@ -115,6 +115,13 @@ class DownloadService {
   }
 
   async list(): Promise<DownloadQueueSnapshot> {
+    for (const task of this.tasks.values()) {
+      if (task.view.status !== 'done') {
+        task.view.fileMissing = undefined
+        continue
+      }
+      task.view.fileMissing = !(await exists(task.view.localPath))
+    }
     return this.snapshot()
   }
 
@@ -258,6 +265,19 @@ class DownloadService {
     this.pump()
   }
 
+  /** 已完成但本地文件丢失：重置同一任务重新下载 */
+  async redownload(id: string): Promise<void> {
+    const task = this.requireTask(id)
+    if (task.view.status === 'running') return
+    await this.discardPart(task)
+    task.view.received = 0
+    task.view.error = undefined
+    task.view.fileMissing = false
+    this.persist(task.view, { received: 0, error: '' })
+    this.setStatus(task, 'queued')
+    this.pump()
+  }
+
   async cancel(id: string): Promise<void> {
     const task = this.requireTask(id)
     if (task.view.status === 'running') {
@@ -306,17 +326,38 @@ class DownloadService {
 
   async reveal(id: string): Promise<void> {
     const task = this.requireTask(id)
-    if (await exists(task.view.localPath)) shell.showItemInFolder(task.view.localPath)
-    else throw new Error('本地文件不存在或已被移动')
+    if (await exists(task.view.localPath)) {
+      if (task.view.fileMissing) {
+        task.view.fileMissing = false
+        this.emit()
+      }
+      shell.showItemInFolder(task.view.localPath)
+    } else {
+      this.markMissing(task)
+      throw new Error('本地文件不存在或已被移动')
+    }
   }
 
   async open(id: string): Promise<DownloadTaskView> {
     const task = this.requireTask(id)
     if (task.view.status !== 'done') throw new Error('下载尚未完成')
-    if (!(await exists(task.view.localPath))) throw new Error('本地文件不存在或已被移动')
+    if (!(await exists(task.view.localPath))) {
+      this.markMissing(task)
+      throw new Error('本地文件不存在或已被移动')
+    }
+    if (task.view.fileMissing) {
+      task.view.fileMissing = false
+      this.emit()
+    }
     const message = await shell.openPath(task.view.localPath)
     if (message) throw new Error(message)
     return task.view
+  }
+
+  private markMissing(task: RuntimeTask): void {
+    if (task.view.fileMissing) return
+    task.view.fileMissing = true
+    this.emit()
   }
 
   private setStatus(task: RuntimeTask, status: DownloadStatus): void {
@@ -385,6 +426,7 @@ class DownloadService {
       await rename(part, target)
       task.view.localPath = target
       task.view.status = 'done'
+      task.view.fileMissing = false
       task.view.received = task.view.total > 0 ? task.view.total : received
       task.view.updatedAt = Date.now()
       this.persist(task.view, {
@@ -396,7 +438,7 @@ class DownloadService {
       })
       this.emit()
       notify({
-        title: '离线下载完成',
+        title: '下载完成',
         body: `${task.view.name} 已保存到下载目录`,
         page: 'settings',
         section: 'downloads'
@@ -424,7 +466,7 @@ class DownloadService {
         task.view.error = reason
         this.setStatus(task, 'failed')
         notify({
-          title: '离线下载失败',
+          title: '下载失败',
           body: `${task.view.name}：${reason}`,
           page: 'settings',
           section: 'downloads'

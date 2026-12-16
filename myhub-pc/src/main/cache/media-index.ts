@@ -114,6 +114,16 @@ class MediaIndex {
     }
   }
 
+  /** 缓存目录切换后丢弃内存副本，后续按新目录重新加载 */
+  reload(): void {
+    this.dirty = false
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.entries = null
+  }
+
   private prune(entries: Record<string, MediaIndexEntry>): void {
     const keys = Object.keys(entries)
     if (keys.length <= MAX_ENTRIES) return

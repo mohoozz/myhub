@@ -28,7 +28,7 @@ import { useShortcutContext } from '../lib/use-shortcuts'
 import { useApp } from '../store/app-store'
 import { handleRemovedMedia, usePlayer } from '../store/player-store'
 import { ConnectionPanel, type ConnectionPanelHandle } from '../components/ConnectionPanel'
-import { ContextMenu, type MenuEntry } from '../components/ContextMenu'
+import { ContextMenu, type MenuEntry, type MenuItem } from '../components/ContextMenu'
 import { Modal } from '../components/Modal'
 import { Cover } from '../components/Cover'
 import { PlayingBars, playingKeyOf, usePlayingKey } from '../components/PlayingBars'
@@ -705,27 +705,12 @@ export function BrowsePage(): JSX.Element {
     )
   }
 
-  const download = async (paths: string[], saveAs = false): Promise<void> => {
-    if (!connId || paths.length === 0) return
-    const outcome = await api.files.download(connId, paths, saveAs)
-    if (!outcome.ok) {
-      toast(`下载失败：${outcome.error.message}（${outcome.error.code}）`, 'error')
-      return
-    }
-    const targets = outcome.data.targets
-    if (targets.length === 0) return
-    toast(`已下载 ${targets.length} 项`, 'info', {
-      label: '显示',
-      run: () => void api.app.revealPath(targets[0])
-    })
-  }
-
-  /** 离线下载（PC-606）：完整文件进下载队列，落下载目录，可断点续传 */
-  const offlineDownload = async (paths: string[]): Promise<void> => {
+  /** 下载（PC-606）：完整文件进下载队列，落下载目录，可断点续传 */
+  const download = async (paths: string[]): Promise<void> => {
     if (!connId || paths.length === 0) return
     const outcome = await api.downloads.add(connId, paths)
     if (!outcome.ok) {
-      toast(`离线下载失败：${outcome.error.message}（${outcome.error.code}）`, 'error')
+      toast(`下载失败：${outcome.error.message}（${outcome.error.code}）`, 'error')
       return
     }
     const { added, skipped } = outcome.data
@@ -734,7 +719,7 @@ export function BrowsePage(): JSX.Element {
       return
     }
     useApp.getState().setDownloadsOpen(true)
-    toast(`已加入离线下载队列 ${added} 项${skipped > 0 ? `，跳过 ${skipped} 项` : ''}`, 'info', {
+    toast(`已加入下载队列 ${added} 项${skipped > 0 ? `，跳过 ${skipped} 项` : ''}`, 'info', {
       label: '查看队列',
       run: () => useApp.getState().setDownloadsOpen(true)
     })
@@ -932,37 +917,45 @@ export function BrowsePage(): JSX.Element {
         label: '打开',
         icon: 'play',
         shortcut: 'Enter',
-        onClick: () => activate(entry)
-      },
-      {
-        label: '以网页预览打开',
-        icon: 'globe',
-        disabled: !isHtmlEntry(entry),
-        onClick: () => connId && openViewer({ kind: 'html', connId, path: entry.path })
-      },
-      {
-        label: entry.isDir ? '以纯文本查看（不支持目录）' : '以纯文本查看',
-        icon: 'file-text',
-        disabled: entry.isDir,
-        onClick: () => connId && openViewer({ kind: 'text', connId, path: entry.path })
-      },
-      {
-        label: '以图片预览打开',
-        icon: 'image',
-        disabled: entry.isDir || entry.mediaType !== 'image',
-        onClick: () => activate(entry)
-      },
-      {
-        label: '以小说阅读器打开',
-        icon: 'book-open',
-        disabled: entry.isDir || !(entry.mediaType === 'novel' || entry.ext === 'txt'),
-        onClick: () => connId && openViewer({ kind: 'novel', connId, path: entry.path })
-      },
-      {
-        label: '以漫画阅读器打开',
-        icon: 'comic',
-        disabled: !entry.isDir && !(entry.mediaType === 'comic' || entry.ext === 'epub'),
-        onClick: () => connId && openViewer({ kind: 'comic', connId, path: entry.path })
+        children: (
+          [
+            {
+              label: '打开',
+              icon: 'play',
+              onClick: () => activate(entry)
+            },
+            {
+              label: '以网页预览打开',
+              icon: 'globe',
+              disabled: !isHtmlEntry(entry),
+              onClick: () => connId && openViewer({ kind: 'html', connId, path: entry.path })
+            },
+            {
+              label: entry.isDir ? '以纯文本查看（不支持目录）' : '以纯文本查看',
+              icon: 'file-text',
+              disabled: entry.isDir,
+              onClick: () => connId && openViewer({ kind: 'text', connId, path: entry.path })
+            },
+            {
+              label: '以图片预览打开',
+              icon: 'image',
+              disabled: entry.isDir || entry.mediaType !== 'image',
+              onClick: () => activate(entry)
+            },
+            {
+              label: '以小说阅读器打开',
+              icon: 'book-open',
+              disabled: entry.isDir || !(entry.mediaType === 'novel' || entry.ext === 'txt'),
+              onClick: () => connId && openViewer({ kind: 'novel', connId, path: entry.path })
+            },
+            {
+              label: '以漫画阅读器打开',
+              icon: 'comic',
+              disabled: !entry.isDir && !(entry.mediaType === 'comic' || entry.ext === 'epub'),
+              onClick: () => connId && openViewer({ kind: 'comic', connId, path: entry.path })
+            }
+          ] as MenuItem[]
+        ).sort((a, b) => a.label.length - b.label.length)
       },
       { separator: true },
       {
@@ -991,20 +984,6 @@ export function BrowsePage(): JSX.Element {
         label: '下载',
         icon: 'download',
         onClick: () => void download(targets.map((item) => item.path))
-      },
-      {
-        label: '离线下载（加入队列）',
-        icon: 'cloud',
-        onClick: () => void offlineDownload(targets.map((item) => item.path))
-      },
-      {
-        label: '另存为…',
-        icon: 'download',
-        onClick: () =>
-          void download(
-            targets.map((item) => item.path),
-            true
-          )
       },
       {
         label: '属性',
@@ -1719,14 +1698,6 @@ export function BrowsePage(): JSX.Element {
                 >
                   <Icon name="download" size={13} />
                   下载
-                </button>
-                <button
-                  type="button"
-                  className="btn gh sm"
-                  onClick={() => void offlineDownload(selectedEntries.map((entry) => entry.path))}
-                >
-                  <Icon name="cloud" size={13} />
-                  离线下载
                 </button>
                 <button
                   type="button"

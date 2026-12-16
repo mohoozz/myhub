@@ -2,7 +2,7 @@ import { app, globalShortcut, nativeTheme, powerMonitor } from 'electron'
 import { existsSync, statSync } from 'node:fs'
 import { APP_ID, APP_NAME } from '@shared/constants'
 import type { SettingsKey } from '@shared/settings'
-import { getAppPaths } from './paths'
+import { getAppPaths, runStorageMigration } from './paths'
 import { markQuitting } from './quit-state'
 import { queueOpenFiles } from './open-files'
 import { logger } from '../utils/logger'
@@ -109,6 +109,10 @@ export async function bootstrap(): Promise<void> {
   createLoadingWindow()
   const loadingFallback = setTimeout(() => closeLoadingWindow(), 15_000)
   loadingFallback.unref?.()
+
+  // 数据/缓存目录变更后的自动迁移：在加载窗显示后、打开数据库前执行
+  runStorageMigration()
+  logger.info('lifecycle', '存储目录迁移检查完成')
 
   registerAppProtocol()
 

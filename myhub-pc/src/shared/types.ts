@@ -195,6 +195,26 @@ export interface WindowBounds {
   height: number
 }
 
+/** 数据/缓存目录迁移进度（evt:storage-migration） */
+export interface StorageMigrationProgress {
+  kind: 'data' | 'cache'
+  label: string
+  phase: 'scanning' | 'copying' | 'done'
+  current: number
+  total: number
+  percent: number
+  message?: string
+}
+
+/** 修改数据/缓存目录后的结果 */
+export interface StoragePathsChangeResult {
+  bootstrapFile: string
+  dataDir: string
+  cacheDir: string
+  /** 是否实际执行了迁移并切换生效 */
+  migrated: boolean
+}
+
 export interface AppInfo {
   version: string
   electron: string
@@ -206,6 +226,14 @@ export interface AppInfo {
   cacheDir: string
   logsDir: string
   downloadsDir: string
+  /** 启动配置文件（bootstrap.json）绝对路径 */
+  bootstrapFile: string
+  /** 已配置的数据目录，空表示默认（立即生效） */
+  configuredDataDir: string
+  /** 已配置的缓存目录，空表示默认（立即生效） */
+  configuredCacheDir: string
+  defaultDataDir: string
+  defaultCacheDir: string
 }
 
 /** 安全设置状态（PC-505）：PIN 与生物识别能力只暴露布尔值，绝不回传凭据本身 */

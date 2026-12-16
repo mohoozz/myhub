@@ -191,6 +191,15 @@ export class SettingsStore {
     return JSON.parse(JSON.stringify(this.data)) as SettingsSnapshot
   }
 
+  /** 数据目录切换后更新落盘位置（配置内容已迁移到新目录） */
+  relocate(file: string): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    this.file = file
+  }
+
   get<K extends SettingsKey>(key: K): SettingsShape[K] {
     return this.data[key]
   }

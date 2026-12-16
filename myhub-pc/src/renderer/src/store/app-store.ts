@@ -364,6 +364,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   setDownloadsOpen(open) {
     set({ downloadsOpen: open })
+    // 打开面板时重新拉取一次：主进程会顺带检测已完成任务的本地文件是否还在
+    if (open) void get().refreshDownloads()
   },
 
   applyDownloads(snapshot) {

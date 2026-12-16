@@ -9,6 +9,13 @@ export interface CrashContext {
   version: string
 }
 
+let activeCrashLogPath = ''
+
+/** 数据目录切换后更新崩溃日志落盘路径 */
+export function setCrashLogPath(path: string): void {
+  activeCrashLogPath = path
+}
+
 function writeCrashLog(path: string, title: string, detail: unknown): void {
   try {
     mkdirSync(dirname(path), { recursive: true })
@@ -29,6 +36,7 @@ function writeCrashLog(path: string, title: string, detail: unknown): void {
  * 崩溃上报只落本地文件，默认不联网。
  */
 export function installCrashHandlers(context: CrashContext): void {
+  activeCrashLogPath = context.crashLogPath
   crashReporter.start({
     productName: 'MyHub',
     companyName: 'MyHub',
@@ -39,12 +47,12 @@ export function installCrashHandlers(context: CrashContext): void {
 
   process.on('uncaughtException', (error) => {
     logger.error('app', 'uncaughtException', error)
-    writeCrashLog(context.crashLogPath, 'uncaughtException', error)
+    writeCrashLog(activeCrashLogPath, 'uncaughtException', error)
   })
 
   process.on('unhandledRejection', (reason) => {
     logger.error('app', 'unhandledRejection', reason)
-    writeCrashLog(context.crashLogPath, 'unhandledRejection', reason)
+    writeCrashLog(activeCrashLogPath, 'unhandledRejection', reason)
   })
 
   logger.info('app', `crashReporter started (v${context.version})`)
@@ -58,12 +66,13 @@ export function registerProcessGoneLogging(
   },
   crashLogPath: string
 ): void {
+  activeCrashLogPath = crashLogPath
   events.onRenderGone((details) => {
     logger.error('app', `render-process-gone ${JSON.stringify(details)}`)
-    writeCrashLog(crashLogPath, 'render-process-gone', details)
+    writeCrashLog(activeCrashLogPath, 'render-process-gone', details)
   })
   events.onChildGone((details) => {
     logger.error('app', `child-process-gone ${JSON.stringify(details)}`)
-    writeCrashLog(crashLogPath, 'child-process-gone', details)
+    writeCrashLog(activeCrashLogPath, 'child-process-gone', details)
   })
 }

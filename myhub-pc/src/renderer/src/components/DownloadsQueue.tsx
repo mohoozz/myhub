@@ -73,7 +73,14 @@ function TaskActions({ task }: { task: DownloadTaskView }): JSX.Element {
       onClick: () => void run(api.downloads.cancel(id))
     })
   }
-  if (task.status === 'done') {
+  if (task.status === 'done' && task.fileMissing) {
+    buttons.push({
+      key: 'redownload',
+      label: '重新下载',
+      icon: 'refresh',
+      onClick: () => void run(api.downloads.redownload(id))
+    })
+  } else if (task.status === 'done') {
     buttons.push({
       key: 'open',
       label: '打开',
@@ -126,7 +133,7 @@ export function DownloadsQueue(): JSX.Element {
       <div className="dl-empty">
         <Icon name="cloud" size={26} />
         <div>队列为空</div>
-        <div className="tagline">在文件列表右键「离线下载」即可把完整文件加入队列</div>
+        <div className="tagline">在文件列表右键「下载」即可把完整文件加入队列</div>
       </div>
     )
   }
@@ -167,7 +174,11 @@ export function DownloadsQueue(): JSX.Element {
                       : ''}
                   {percent !== null ? ` · ${percent}%` : ''}
                 </span>
-                {task.error ? (
+                {task.status === 'done' && task.fileMissing ? (
+                  <span className="dl-error" title={task.localPath}>
+                    文件已丢失
+                  </span>
+                ) : task.error ? (
                   <span className="dl-error" title={task.error}>
                     {task.error}
                   </span>
@@ -194,7 +205,7 @@ export function DownloadsPanel(): JSX.Element | null {
   const setOpen = useApp((state) => state.setDownloadsOpen)
   if (!open) return null
   return (
-    <Modal title="离线下载队列" wide onClose={() => setOpen(false)}>
+    <Modal title="下载队列" wide onClose={() => setOpen(false)}>
       <DownloadsQueue />
     </Modal>
   )

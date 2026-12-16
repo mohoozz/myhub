@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { AppInfo, SecurityStatus } from '@shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { AppInfo, SecurityStatus, StorageMigrationProgress } from '@shared/types'
 import type {
   AppStorageUsage,
   CachePartition,
@@ -29,7 +29,7 @@ const SECTIONS = [
   { id: 'display', label: '显示', icon: 'palette' },
   { id: 'browser', label: '浏览器', icon: 'globe' },
   { id: 'storage', label: '存储与缓存', icon: 'hard-drive' },
-  { id: 'downloads', label: '离线下载', icon: 'download' },
+  { id: 'downloads', label: '下载', icon: 'download' },
   { id: 'security', label: '安全', icon: 'shield' },
   { id: 'data', label: '数据', icon: 'package' },
   { id: 'shortcuts', label: '快捷键', icon: 'zap' },
@@ -163,6 +163,16 @@ function RangeRow({
   )
 }
 
+type MigrationState = {
+  label: string
+  phase: 'preparing' | StorageMigrationProgress['phase'] | 'success' | 'error'
+  percent: number
+  current: number
+  total: number
+  message: string
+  error?: string
+}
+
 export function SettingsPage(): JSX.Element {
   const settings = useApp((state) => state.settings)
   const connections = useApp((state) => state.connections)
@@ -188,6 +198,8 @@ export function SettingsPage(): JSX.Element {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [logs, setLogs] = useState<{ path: string; lines: string[] } | null>(null)
   const [confirmImport, setConfirmImport] = useState(false)
+  const [migration, setMigration] = useState<MigrationState | null>(null)
+  const migrationRunningRef = useRef(false)
   const [retentionDraft, setRetentionDraft] = useState(String(settings['trash.retentionDays']))
   const [limitDraft, setLimitDraft] = useState(String(settings['cache.totalLimitMB']))
   const [templateDraft, setTemplateDraft] = useState(settings['browser.customSearchTemplate'])
@@ -356,6 +368,81 @@ export function SettingsPage(): JSX.Element {
     await setSetting('downloads.directory', outcome.data)
   }
 
+  const applyStoragePaths = async (
+    patch: { dataDir?: string | null; cacheDir?: string | null },
+    label: '数据目录' | '缓存目录'
+  ): Promise<void> => {
+    if (migrationRunningRef.current) return
+    migrationRunningRef.current = true
+    setMigration({
+      label,
+      phase: 'preparing',
+      percent: 0,
+      current: 0,
+      total: 0,
+      message: `正在准备迁移${label}…`
+    })
+    try {
+      const outcome = await api.app.setStoragePaths(patch)
+      if (!outcome.ok) {
+        setMigration({
+          label,
+          phase: 'error',
+          percent: 0,
+          current: 0,
+          total: 0,
+          message: `${label}迁移失败`,
+          error: outcome.error.message
+        })
+        return
+      }
+      const refreshed = await api.app.getInfo()
+      if (refreshed.ok) setInfo(refreshed.data)
+      if (outcome.data.migrated) {
+        // 迁移完成后自动重启：释放旧目录中被 Chromium 占用的文件句柄，启动时清理旧目录
+        setMigration({
+          label,
+          phase: 'success',
+          percent: 100,
+          current: 1,
+          total: 1,
+          message: '迁移完成，正在重启应用…'
+        })
+        await new Promise((resolve) => setTimeout(resolve, 700))
+        await api.app.relaunch()
+        return
+      }
+      setMigration(null)
+      if (label === '缓存目录') void loadUsage()
+      toast(`${label}已更新`)
+    } catch (error) {
+      setMigration({
+        label,
+        phase: 'error',
+        percent: 0,
+        current: 0,
+        total: 0,
+        message: `${label}迁移失败`,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      migrationRunningRef.current = false
+    }
+  }
+
+  const chooseStorageDir = async (kind: 'dataDir' | 'cacheDir'): Promise<void> => {
+    const outcome = await api.app.pickDirectory()
+    if (!outcome.ok) {
+      toast(outcome.error.message, 'error')
+      return
+    }
+    if (!outcome.data) return
+    await applyStoragePaths(
+      kind === 'dataDir' ? { dataDir: outcome.data } : { cacheDir: outcome.data },
+      kind === 'dataDir' ? '数据目录' : '缓存目录'
+    )
+  }
+
   const openPinModal = (mode: 'enable' | 'disable'): void => {
     setPinDraft('')
     setPinConfirm('')
@@ -439,6 +526,25 @@ export function SettingsPage(): JSX.Element {
       api.on('evt:update-status', (status) => {
         setUpdateResult(status)
         setCheckingUpdate(status.status === 'checking' || status.status === 'downloading')
+      }),
+    []
+  )
+
+  useEffect(
+    () =>
+      api.on('evt:storage-migration', (progress) => {
+        setMigration((prev) => {
+          if (!prev || prev.phase === 'success' || prev.phase === 'error') return prev
+          return {
+            ...prev,
+            label: progress.label,
+            phase: progress.phase,
+            percent: progress.percent,
+            current: progress.current,
+            total: progress.total,
+            message: progress.message ?? prev.message
+          }
+        })
       }),
     []
   )
@@ -1075,24 +1181,75 @@ export function SettingsPage(): JSX.Element {
                     ) : null}
                   </div>
                 </Row>
-                <Row label="缓存目录" hint={info?.cacheDir ?? '—'}>
-                  <button
-                    type="button"
-                    className="btn gh sm"
-                    onClick={() => info && void api.app.revealPath(info.cacheDir)}
-                  >
-                    打开
-                  </button>
+                <Row
+                  label="缓存目录"
+                  hint={info?.cacheDir ?? '—'}
+                >
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn gh sm"
+                      onClick={() => void chooseStorageDir('cacheDir')}
+                    >
+                      选择…
+                    </button>
+                    {info?.configuredCacheDir ? (
+                      <button
+                        type="button"
+                        className="btn gh sm"
+                        onClick={() => void applyStoragePaths({ cacheDir: null }, '缓存目录')}
+                      >
+                        恢复默认
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn gh sm"
+                      onClick={() => info && void api.app.revealPath(info.cacheDir)}
+                    >
+                      打开
+                    </button>
+                  </div>
                 </Row>
-                <Row label="数据目录" hint={info?.dataDir ?? '—'}>
-                  <button
-                    type="button"
-                    className="btn gh sm"
-                    onClick={() => info && void api.app.revealPath(info.dataDir)}
-                  >
-                    打开
-                  </button>
+                <Row
+                  label="数据目录"
+                  hint={info?.dataDir ?? '—'}
+                >
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn gh sm"
+                      onClick={() => void chooseStorageDir('dataDir')}
+                    >
+                      选择…
+                    </button>
+                    {info?.configuredDataDir ? (
+                      <button
+                        type="button"
+                        className="btn gh sm"
+                        onClick={() => void applyStoragePaths({ dataDir: null }, '数据目录')}
+                      >
+                        恢复默认
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn gh sm"
+                      onClick={() => info && void api.app.revealPath(info.dataDir)}
+                    >
+                      打开
+                    </button>
+                  </div>
                 </Row>
+                <div className="srow faint">
+                  <span className="lb">
+                    路径配置保存在启动配置文件：
+                    <span className="mono">{info?.bootstrapFile ?? '—'}</span>
+                    <small>
+                      选择目录后会自动在所选目录下创建 data（数据）、cache（缓存）一级子目录，立即迁移，完成后自动重启应用并清理旧目录（同名冲突文件保留在旧目录，不覆盖）。
+                    </small>
+                  </span>
+                </div>
               </div>
 
               <div className="group">
@@ -1129,7 +1286,7 @@ export function SettingsPage(): JSX.Element {
           {active === 'downloads' && (
             <>
               <div className="group">
-                <div className="gh">离线下载队列</div>
+                <div className="gh">下载队列</div>
                 <Row label="下载目录" hint={downloadsDir}>
                   <div className="row">
                     <button
@@ -1499,6 +1656,72 @@ export function SettingsPage(): JSX.Element {
             <div className="faint" style={{ fontSize: 11, lineHeight: 1.7 }}>
               忘记 PIN 时只能删除数据目录下的凭据记录后重启，请妥善保管。
             </div>
+          </div>
+        </Modal>
+      ) : null}
+
+      {migration ? (
+        <Modal
+          narrow
+          blocking={migration.phase !== 'error'}
+          title={
+            migration.phase === 'error'
+              ? `${migration.label}迁移失败`
+              : migration.phase === 'success'
+                ? '迁移完成'
+                : `正在迁移${migration.label}`
+          }
+          onClose={() => {
+            if (migration.phase === 'error') setMigration(null)
+          }}
+          footer={
+            migration.phase === 'error' ? (
+              <button type="button" className="btn pri" onClick={() => setMigration(null)}>
+                知道了
+              </button>
+            ) : undefined
+          }
+        >
+          <div className="migration-box">
+            <div className="migration-msg">{migration.message}</div>
+            {migration.phase === 'error' ? (
+              <div className="pin-error">{migration.error ?? '未知错误'}</div>
+            ) : (
+              <>
+                <div
+                  className={`migration-bar${
+                    migration.phase === 'preparing' || migration.phase === 'scanning'
+                      ? ' indeterminate'
+                      : ''
+                  }`}
+                >
+                  <i
+                    style={{
+                      width: `${
+                        migration.phase === 'preparing' || migration.phase === 'scanning'
+                          ? undefined
+                          : Math.max(0, Math.min(100, migration.percent))
+                      }%`
+                    }}
+                  />
+                </div>
+                <div className="migration-meta">
+                  <span>
+                    {migration.total > 0 && migration.phase === 'copying'
+                      ? `${migration.current} / ${migration.total} 个文件`
+                      : ''}
+                  </span>
+                  <span>
+                    {migration.phase === 'preparing' || migration.phase === 'scanning'
+                      ? ''
+                      : `${Math.max(0, Math.min(100, migration.percent))}%`}
+                  </span>
+                </div>
+                <div className="faint migration-hint">
+                  {migration.phase === 'done' ? '正在应用新目录…' : '迁移完成前请勿关闭应用。'}
+                </div>
+              </>
+            )}
           </div>
         </Modal>
       ) : null}

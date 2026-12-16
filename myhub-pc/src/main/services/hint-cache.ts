@@ -84,6 +84,15 @@ class HintCache {
       // 缓存写入失败不影响阅读
     }
   }
+
+  /** 缓存目录切换后丢弃内存副本，后续按新目录重新加载 */
+  reload(): void {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.map = null
+  }
 }
 
 export const comicHints = new HintCache()

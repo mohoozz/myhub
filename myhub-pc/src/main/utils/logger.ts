@@ -77,6 +77,21 @@ export class AppLogger {
     return this.initialized
   }
 
+  /** 数据目录切换后把日志改写到新目录（已有日志已由迁移复制） */
+  relocateDir(dir: string): void {
+    this.dir = dir
+    this.currentDate = ''
+    this.currentPath = ''
+    if (!this.initialized) return
+    try {
+      mkdirSync(this.dir, { recursive: true })
+      this.ensureFile()
+      this.pruneOldFiles()
+    } catch {
+      // 目录不可用时由后续写入的 try/catch 兜底
+    }
+  }
+
   get directory(): string {
     return this.dir
   }

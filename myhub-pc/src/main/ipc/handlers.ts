@@ -25,7 +25,8 @@ import { SUPPORTED_CONNECTION_TYPES } from '@shared/constants'
 import { isSettingsKey } from '@shared/settings'
 import { logger } from '../utils/logger'
 import { settings } from '../settings/store'
-import { getAppPaths, getDownloadsDir } from '../app/paths'
+import { getAppPaths, getDefaultStoragePaths, getDownloadsDir, getStoragePathsState } from '../app/paths'
+import { migrateStoragePaths } from '../app/storage-migration'
 import { takeOpenFiles } from '../app/open-files'
 import { appLock } from '../security/app-lock'
 import { connections } from '../services/connection-service'
@@ -175,18 +176,27 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
   }
 
   return {
-    'app:getInfo': () => ({
-      version: app.getVersion(),
-      electron: process.versions.electron ?? '',
-      node: process.versions.node ?? '',
-      chrome: process.versions.chrome ?? '',
-      platform: process.platform,
-      arch: process.arch,
-      dataDir: paths.dataDir,
-      cacheDir: paths.cacheDir,
-      logsDir: paths.logsDir,
-      downloadsDir: getDownloadsDir()
-    }),
+    'app:getInfo': () => {
+      const storage = getStoragePathsState()
+      const defaults = getDefaultStoragePaths()
+      return {
+        version: app.getVersion(),
+        electron: process.versions.electron ?? '',
+        node: process.versions.node ?? '',
+        chrome: process.versions.chrome ?? '',
+        platform: process.platform,
+        arch: process.arch,
+        dataDir: paths.dataDir,
+        cacheDir: paths.cacheDir,
+        logsDir: paths.logsDir,
+        downloadsDir: getDownloadsDir(),
+        bootstrapFile: storage.bootstrapFile,
+        configuredDataDir: storage.dataDir,
+        configuredCacheDir: storage.cacheDir,
+        defaultDataDir: defaults.dataDir,
+        defaultCacheDir: defaults.cacheDir
+      }
+    },
 
     'app:closeWindow': () => {
       getWindow()?.close()
@@ -221,6 +231,32 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
           })
         : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
       return result.canceled ? null : (result.filePaths[0] ?? null)
+    },
+
+    'app:setStoragePaths': async ({
+      dataDir,
+      cacheDir
+    }: {
+      dataDir?: string | null
+      cacheDir?: string | null
+    }) => {
+      const patch: { dataDir?: string | null; cacheDir?: string | null } = {}
+      if (dataDir !== undefined) patch.dataDir = dataDir
+      if (cacheDir !== undefined) patch.cacheDir = cacheDir
+      const result = await migrateStoragePaths(patch, (progress) => {
+        broadcast('evt:storage-migration', progress)
+      })
+      return {
+        bootstrapFile: result.state.bootstrapFile,
+        dataDir: result.state.dataDir,
+        cacheDir: result.state.cacheDir,
+        migrated: result.migrated
+      }
+    },
+
+    'app:relaunch': () => {
+      app.relaunch()
+      app.quit()
     },
 
     'app:revealPath': async ({ path }: { path: string }) => {
@@ -340,6 +376,9 @@ export function createHandlers(getWindow: () => BrowserWindow | null) {
     'downloads:cancel': ({ id }: { id: string }) => downloads.cancel(requireString(id, 'id')),
 
     'downloads:retry': ({ id }: { id: string }) => downloads.retry(requireString(id, 'id')),
+
+    'downloads:redownload': ({ id }: { id: string }) =>
+      downloads.redownload(requireString(id, 'id')),
 
     'downloads:remove': ({ id }: { id: string }) => downloads.remove(requireString(id, 'id')),
 
