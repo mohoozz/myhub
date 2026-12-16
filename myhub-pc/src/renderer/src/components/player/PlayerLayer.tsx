@@ -57,7 +57,6 @@ export function PlayerLayer(): JSX.Element | null {
   const session = usePlayer((state) => state.session)
   const mode = usePlayer((state) => state.mode)
   const floating = usePlayer((state) => state.floating)
-  const fullscreen = usePlayer((state) => state.fullscreen)
   const time = usePlayer((state) => state.time)
   const duration = usePlayer((state) => state.duration)
   const muted = usePlayer((state) => state.muted)
@@ -221,27 +220,7 @@ export function PlayerLayer(): JSX.Element | null {
     })()
   }, [session?.id, session?.tier, session?.remuxUrl, session?.sourceUrl, session?.engine, session])
 
-  // 全屏（元素级，Esc 由 Chromium 原生退出并同步回 store）；Tier C 由主窗口全屏，控制窗跟随
-  useEffect(() => {
-    if (session?.engine === 'mpv') return
-    const element = rootRef.current
-    if (!element) return
-    if (fullscreen && document.fullscreenElement !== element) {
-      void element.requestFullscreen().catch(() => usePlayer.getState().setFullscreenState(false))
-      return
-    }
-    if (!fullscreen && document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => undefined)
-    }
-  }, [fullscreen, session?.engine])
-
-  useEffect(() => {
-    const onChange = (): void => {
-      usePlayer.getState().setFullscreenState(document.fullscreenElement !== null)
-    }
-    document.addEventListener('fullscreenchange', onChange)
-    return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [])
+  // 全屏由主进程 `win.setFullScreen` 真实切换（含 Tier C 控制窗跟随），这里不再使用 DOM 全屏
 
   // 滚轮音量：必须非 passive 才能阻止页面滚动。
   // 根节点只在有会话时渲染，首次挂载时 rootRef 还是空的，所以依赖会话存在性重新绑定，
@@ -284,7 +263,7 @@ export function PlayerLayer(): JSX.Element | null {
       state.showLockHint()
       return
     }
-    state.togglePlay()
+    state.toggleChrome()
   }
 
   usePlayerShortcuts(Boolean(session))
@@ -484,10 +463,11 @@ export function PlayerLayer(): JSX.Element | null {
       ) : (
         <div
           className="player-full"
-          onMouseMove={() => usePlayer.getState().pokeChrome()}
+          onMouseMove={() => usePlayer.getState().touchChrome()}
           onClick={onSurfaceClick}
           onDoubleClick={() => {
-            if (!usePlayer.getState().locked) usePlayer.getState().toggleFullscreen()
+            const state = usePlayer.getState()
+            if (!state.locked) state.togglePlay()
           }}
           onContextMenu={(event) => {
             event.preventDefault()

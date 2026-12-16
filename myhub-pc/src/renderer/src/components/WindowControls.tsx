@@ -14,6 +14,10 @@ export function WindowControls(): JSX.Element | null {
   const isMac = api.platform.isMac
   const [maximized, setMaximized] = useState(false)
   const fullscreen = usePlayer((state) => state.fullscreen)
+  // 播放器整窗显示时隐藏右上角窗口按钮（退出播放由播放器自己的顶栏负责）
+  const playerFull = usePlayer(
+    (state) => state.session !== null && !state.floating && state.mode === 'full'
+  )
   // 整窗播放页（全屏页 / 悬浮小窗）使用深色按钮；mini 播放条时页面仍是亮色
   const dark = usePlayer(
     (state) => state.session !== null && (state.floating || state.mode === 'full')
@@ -28,7 +32,7 @@ export function WindowControls(): JSX.Element | null {
     return api.on('evt:window-state', ({ maximized: value }) => setMaximized(value))
   }, [isMac])
 
-  if (isMac || fullscreen) return null
+  if (isMac || fullscreen || playerFull) return null
 
   return (
     <div className={dark ? 'win-controls dark' : 'win-controls'}>

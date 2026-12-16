@@ -157,6 +157,8 @@ interface PlayerUiState {
   screenshot(): Promise<void>
   showFeedback(icon: IconName | undefined, text: string, hint?: string): void
   pokeChrome(): void
+  toggleChrome(): void
+  touchChrome(): void
   report(kind: PlayerReportKind, extra?: Partial<PlayerState>): void
   videoTime(currentTime: number, bufferedEnd: number): void
   videoPlay(): void
@@ -511,7 +513,10 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
           }
           set({ floating: false, mode: 'full', chromeVisible: true, locked: false })
           rememberMode('full')
-          if (useApp.getState().settings['player.startFullscreen']) set({ fullscreen: true })
+          if (useApp.getState().settings['player.startFullscreen']) {
+            set({ fullscreen: true })
+            void api.player.setFullscreen(true).catch(() => set({ fullscreen: false }))
+          }
           return
         }
       }
@@ -551,7 +556,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
           !get().floating
         ) {
           set({ fullscreen: true })
-          if (session.engine === 'mpv') void api.player.setFullscreen(true).catch(() => undefined)
+          void api.player.setFullscreen(true).catch(() => set({ fullscreen: false }))
         }
       } catch (error) {
         set({ busy: false, session: null, status: null, error: { message: errorText(error) } })
@@ -562,8 +567,10 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
 
     async close() {
       const floating = get().floating
+      const wasFullscreen = get().fullscreen
       if (get().session) saveProgress()
       resetPlayer()
+      if (wasFullscreen) void api.player.setFullscreen(false).catch(() => undefined)
       try {
         if (floating) await api.player.exitFloat()
         await api.player.close()
@@ -720,8 +727,12 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         useApp.getState().toast('兼容层（mpv）播放暂不支持 mini 模式')
         return
       }
+      const wasFullscreen = get().fullscreen
       stopChromeTimer()
       set({ mode, chromeVisible: true, ...(mode === 'full' ? {} : { fullscreen: false }) })
+      if (mode !== 'full' && wasFullscreen) {
+        void api.player.setFullscreen(false).catch(() => undefined)
+      }
       if (mode === 'full') scheduleChromeHide()
       rememberMode(mode)
     },
@@ -737,6 +748,10 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
           await api.player.exitFloat()
           set({ floating: false, mode: 'full' })
         } else {
+          if (get().fullscreen) {
+            set({ fullscreen: false })
+            void api.player.setFullscreen(false).catch(() => undefined)
+          }
           await api.player.enterFloat()
           set({ floating: true, mode: 'mini' })
         }
@@ -771,28 +786,28 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     },
 
     setFullscreenState(fullscreen) {
-      set({ fullscreen })
-      if (!fullscreen) {
-        if (get().session?.engine === 'mpv') {
-          void api.player.setFullscreen(false).catch(() => undefined)
-        }
-        if (get().session && useApp.getState().settings['player.exitFullscreenToMini']) {
-          get().setMode('mini')
-        } else {
-          get().pokeChrome()
-        }
+      const previous = get().fullscreen
+      if (fullscreen) {
+        if (previous === fullscreen) return
+        set({ fullscreen: true })
+        void api.player.setFullscreen(true).catch(() => set({ fullscreen: false }))
+        return
+      }
+      set({ fullscreen: false })
+      if (previous) void api.player.setFullscreen(false).catch(() => undefined)
+      if (get().session && useApp.getState().settings['player.exitFullscreenToMini']) {
+        get().setMode('mini')
+      } else {
+        get().pokeChrome()
       }
     },
 
     toggleFullscreen() {
-      const next = !get().fullscreen
-      set({ fullscreen: next })
-      if (get().session?.engine === 'mpv') {
-        void api.player.setFullscreen(next).catch(() => undefined)
+      if (get().fullscreen) {
+        get().setFullscreenState(false)
+        return
       }
-      if (!next && useApp.getState().settings['player.exitFullscreenToMini']) {
-        get().setMode('mini')
-      }
+      get().setFullscreenState(true)
     },
 
     async selectSubtitle(trackId) {
@@ -921,6 +936,28 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     pokeChrome() {
       stopChromeTimer()
       if (!get().chromeVisible) set({ chromeVisible: true })
+      scheduleChromeHide()
+    },
+
+    toggleChrome() {
+      const state = get()
+      if (state.locked) {
+        state.showLockHint()
+        return
+      }
+      if (state.chromeVisible) {
+        stopChromeTimer()
+        set({ chromeVisible: false })
+      } else {
+        set({ chromeVisible: true })
+        scheduleChromeHide()
+      }
+    },
+
+    touchChrome() {
+      const state = get()
+      if (state.locked || state.mode !== 'full' || !state.chromeVisible) return
+      stopChromeTimer()
       scheduleChromeHide()
     },
 
@@ -1104,8 +1141,16 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
   })
 
   api.on('evt:player-fullscreen', ({ fullscreen }) => {
+    const previous = usePlayer.getState().fullscreen
     usePlayer.setState({ fullscreen })
-    if (!fullscreen) usePlayer.getState().pokeChrome()
+    if (previous && !fullscreen) {
+      const state = usePlayer.getState()
+      if (state.session && useApp.getState().settings['player.exitFullscreenToMini']) {
+        state.setMode('mini')
+      } else {
+        state.pokeChrome()
+      }
+    }
   })
 
   if (
