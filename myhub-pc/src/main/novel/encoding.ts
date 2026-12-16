@@ -87,6 +87,25 @@ function utf16ByCommonChars(bytes: Buffer): TextEncoding | null {
   return leScore >= beScore ? 'utf-16le' : 'utf-16be'
 }
 
+/** 嗅探块可能在多字节字符中间截断：去掉尾部不完整的 UTF-8 序列后再做严格校验 */
+function trimIncompleteUtf8Tail(bytes: Buffer): Buffer {
+  if (bytes.length === 0) return bytes
+  let index = bytes.length
+  let continued = 0
+  while (index > 0 && continued < 3 && (bytes[index - 1] & 0xc0) === 0x80) {
+    index -= 1
+    continued += 1
+  }
+  if (index === 0) return bytes
+  const lead = bytes[index - 1]
+  let need = 1
+  if (lead >= 0xf0 && lead <= 0xf7) need = 4
+  else if (lead >= 0xe0) need = 3
+  else if (lead >= 0xc0) need = 2
+  const have = bytes.length - (index - 1)
+  return have < need ? bytes.subarray(0, index - 1) : bytes
+}
+
 /** BOM → UTF-16 无 BOM 启发式 → UTF-8 严格校验 → GB18030 / Big5 乱码率对比（PC-205 编码检测） */
 export function detectEncoding(bytes: Buffer): TextEncoding {
   const bom = bomEncoding(bytes)
@@ -96,7 +115,7 @@ export function detectEncoding(bytes: Buffer): TextEncoding {
   const zeroPattern = utf16ByZeroPattern(bytes)
   if (zeroPattern) return zeroPattern
 
-  if (decodeWith('utf-8', bytes, true) !== null) return 'utf-8'
+  if (decodeWith('utf-8', trimIncompleteUtf8Tail(bytes), true) !== null) return 'utf-8'
 
   const utf16 = utf16ByCommonChars(bytes)
   if (utf16) return utf16

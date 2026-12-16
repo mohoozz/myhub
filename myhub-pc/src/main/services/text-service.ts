@@ -4,6 +4,9 @@ import { connections } from './connection-service'
 import { fileOps } from './file-ops-service'
 import { logger } from '../utils/logger'
 import { normalizeVirtualPath } from '../storage/path'
+import { detectEncoding } from '../novel/encoding'
+
+export { detectEncoding }
 
 const SNIFF_BYTES = 64 * 1024
 const DETECT_TTL_MS = 5 * 60_000
@@ -19,36 +22,6 @@ function decodeWith(label: string, bytes: Uint8Array, fatal = false): string | n
   } catch {
     return null
   }
-}
-
-function bomEncoding(bytes: Buffer): TextEncoding | null {
-  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
-    return 'utf-8'
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le'
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be'
-  return null
-}
-
-function replacementRate(text: string): number {
-  if (!text) return 1
-  let count = 0
-  for (const char of text) if (char === '\uFFFD') count += 1
-  return count / text.length
-}
-
-/** 编码检测：BOM → UTF-8 严格校验 → GB18030 / Big5 乱码率对比（PC-108） */
-export function detectEncoding(bytes: Buffer): TextEncoding {
-  const bom = bomEncoding(bytes)
-  if (bom) return bom
-  if (bytes.length === 0) return 'utf-8'
-  if (decodeWith('utf-8', bytes, true) !== null) return 'utf-8'
-
-  const gb = decodeWith('gb18030', bytes)
-  const big5 = decodeWith('big5', bytes)
-  if (gb === null && big5 === null) return 'utf-8'
-  if (gb === null) return 'big5'
-  if (big5 === null) return 'gbk'
-  return replacementRate(gb) <= replacementRate(big5) ? 'gbk' : 'big5'
 }
 
 /** 非 EOF 分块末尾可能截断多字节字符：回退到安全边界，返回可消费字节数 */

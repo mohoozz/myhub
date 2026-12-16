@@ -97,6 +97,21 @@ describe('编码检测与字节行扫描', () => {
     expect(detectEncoding(Buffer.from('第一章 科学边界\n正文', 'utf8'))).toBe('utf-8')
   })
 
+  it('嗅探块在汉字中间截断时仍判定为 UTF-8', () => {
+    const full = Buffer.from('第一章 科学边界\n正文内容测试', 'utf8')
+    for (let cut = 1; cut <= 3; cut += 1) {
+      const truncated = full.subarray(0, full.length - cut)
+      if (truncated[truncated.length - 1] >= 0x80) {
+        expect(detectEncoding(truncated)).toBe('utf-8')
+      }
+    }
+  })
+
+  it('真实 GBK 文件仍判定为 GBK', () => {
+    const bytes = Buffer.from([0xb5, 0xda, 0xd2, 0xbb, 0xd5, 0xc2])
+    expect(detectEncoding(bytes)).toBe('gbk')
+  })
+
   it('UTF-8 行扫描记录全局字节偏移并处理 CRLF', () => {
     const scanner = new ByteLineScanner('utf-8')
     const body = Buffer.from('第一章\r\n正文第一行\r\n', 'utf8')
