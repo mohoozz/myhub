@@ -395,11 +395,11 @@ class FileOpsService {
             } catch (error) {
               if (!(await alreadyMoved(srcAdapter, source, dest))) throw error
             }
-            renameProgressPath(database.connection, connId, source, dest)
+            // 移动与删除一致：清理源路径阅读记录（含目录子项），
+            // 并关闭指向被移动文件的播放会话，避免关闭时的进度上报在新路径重新生成记录
+            deleteProgressPath(database.connection, connId, source)
             favorites.renamePath(connId, source, dest)
-            // 不同步广播新会话路径：渲染层移动成功后按源路径 handleRemovedMedia 停止 mini，
-            // 关闭时的最后一次进度上报由主进程按已同步的新路径写回同一条记录
-            players.remapPath(connId, source, dest, false)
+            players.closeIfRemoved(connId, [source])
             progressChanged = true
           } else {
             await withTransientRetry(() => srcAdapter.copy(source, dest))
