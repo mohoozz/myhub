@@ -83,6 +83,22 @@ export function getMainWindow(): BrowserWindow | null {
   return mainWindow
 }
 
+/** 任务栏图标可见性：开启「不在任务栏显示」时仅保留托盘入口 */
+export function applyTaskbarVisibility(): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  win.setSkipTaskbar(settings.get('window.hideFromTaskbar'))
+}
+
+/** 隐藏主窗口到托盘（统一处理最小化/关闭到托盘） */
+export function hideToTray(reason: string): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.hide()
+  logger.info('app', reason)
+}
+
 function safeBounds(): WindowBounds {
   const saved = settings.get('window.bounds')
   if (saved) {
@@ -157,6 +173,7 @@ export function createMainWindow(): BrowserWindow {
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     show: false,
+    skipTaskbar: settings.get('window.hideFromTaskbar'),
     title: APP_NAME,
     // 开发态窗口/任务栏图标（打包后由 electron-builder 写入 exe，无需此参数）
     // Windows 用多尺寸 .ico，让系统按槽位挑合适的位图，避免小尺寸被拉伸发糊
@@ -206,10 +223,12 @@ export function createMainWindow(): BrowserWindow {
   })
   win.on('close', (event) => {
     // 关闭到托盘（PC-601）：真正退出（托盘「退出」/ 应用退出）时放行
-    if (settings.get('window.closeToTray') && !isQuitting()) {
+    if (
+      (settings.get('window.closeToTray') || settings.get('window.hideFromTaskbar')) &&
+      !isQuitting()
+    ) {
       event.preventDefault()
-      win.hide()
-      logger.info('app', '窗口已隐藏到系统托盘')
+      hideToTray('窗口已隐藏到系统托盘')
       return
     }
     if (boundsTimer) {
@@ -234,6 +253,14 @@ export function createMainWindow(): BrowserWindow {
     // 应用锁开启「最小化上锁」时先上锁，返回窗口需重新验证
     if (settings.get('security.appLockEnabled') && settings.get('security.lockOnMinimize')) {
       broadcast('evt:app-lock', { locked: true })
+    }
+    // 仅托盘模式：最小化即隐藏到托盘
+    if (settings.get('window.hideFromTaskbar')) {
+      setTimeout(() => {
+        if (win.isDestroyed()) return
+        hideToTray('窗口最小化后已隐藏到系统托盘')
+      }, 0)
+      return
     }
     if (!settings.get('player.autoFloatOnMinimize')) return
     if (settings.get('security.lockOnMinimize')) return
@@ -327,6 +354,7 @@ export function createMainWindow(): BrowserWindow {
 
   buildApplicationMenu(win)
   mainWindow = win
+  applyTaskbarVisibility()
   nativeTheme.on('updated', () => {
     const nowDark = nativeTheme.shouldUseDarkColors
     mainWindow?.setBackgroundColor(nowDark ? '#000000' : '#FFFFFF')
@@ -339,5 +367,6 @@ export function createMainWindow(): BrowserWindow {
 export function focusMainWindow(): void {
   if (!mainWindow) return
   if (mainWindow.isMinimized()) mainWindow.restore()
+  if (!mainWindow.isVisible()) mainWindow.show()
   mainWindow.focus()
 }

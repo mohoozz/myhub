@@ -914,6 +914,12 @@ export function SettingsPage(): JSX.Element {
                   onChange={(next) => void setSetting('window.closeToTray', next)}
                 />
                 <ToggleRow
+                  label="不在任务栏显示图标"
+                  hint="仅保留托盘图标；最小化与关闭都会隐藏到托盘，从托盘图标恢复窗口或退出"
+                  value={settings['window.hideFromTaskbar']}
+                  onChange={(next) => void setSetting('window.hideFromTaskbar', next)}
+                />
+                <ToggleRow
                   label="桌面通知"
                   hint="下载完成 / 离线缓存完成时提醒，点击聚焦并跳到对应页面"
                   value={settings['notifications.enabled']}

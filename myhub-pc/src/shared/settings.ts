@@ -87,6 +87,8 @@ export interface SettingsShape {
   'security.lockOnMinimize': boolean
   // 桌面集成
   'window.closeToTray': boolean
+  /** 不在任务栏显示图标：仅保留托盘图标，最小化/关闭都隐藏到托盘 */
+  'window.hideFromTaskbar': boolean
   'notifications.enabled': boolean
   'updates.autoCheck': boolean
   // 连接状态缓存（浏览页与设置页同源驱动）
@@ -158,6 +160,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'security.appLockEnabled': false,
   'security.lockOnMinimize': false,
   'window.closeToTray': false,
+  'window.hideFromTaskbar': false,
   'notifications.enabled': true,
   'updates.autoCheck': true,
   'connectionTestStates.v1': {},

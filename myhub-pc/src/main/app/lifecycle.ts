@@ -15,7 +15,12 @@ import { connections } from '../services/connection-service'
 import { createHandlers } from '../ipc/handlers'
 import { registerHandlers } from '../ipc/with-invoke'
 import { broadcast } from '../ipc/events'
-import { createMainWindow, focusMainWindow, getMainWindow } from '../window/main-window'
+import {
+  applyTaskbarVisibility,
+  createMainWindow,
+  focusMainWindow,
+  getMainWindow
+} from '../window/main-window'
 import { closeLoadingWindow, createLoadingWindow } from '../window/loading-window'
 import { createTray, destroyTray, refreshTray } from '../window/tray'
 import { watchDisplays } from '../window/display'
@@ -54,6 +59,7 @@ function watchSettings(): void {
       nativeTheme.themeSource = value as 'system' | 'light' | 'dark'
       broadcast('evt:theme-changed', { dark: nativeTheme.shouldUseDarkColors })
     }
+    if (key === 'window.hideFromTaskbar') applyTaskbarVisibility()
   })
 }
 

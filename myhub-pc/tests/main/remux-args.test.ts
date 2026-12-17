@@ -30,4 +30,26 @@ describe('buildRemuxArgs', () => {
     expect(args[args.indexOf('-c:a') + 1]).toBe('copy')
     expect(args[args.indexOf('-ss') + 1]).toBe('8.000')
   })
+
+  it('视频直通 + 音频转码带 seek 时关闭音频精确 seek，避免音频领先关键帧间隔', () => {
+    const args = buildRemuxArgs({ ...base, audioOnly: false, transcodeAudio: true, start: 10 })
+    const seekIndex = args.indexOf('-ss')
+    const noAccIndex = args.indexOf('-noaccurate_seek')
+    expect(noAccIndex).toBeGreaterThan(-1)
+    expect(noAccIndex).toBeLessThan(seekIndex)
+    expect(seekIndex).toBeLessThan(args.indexOf('-i'))
+    expect(args[seekIndex + 1]).toBe('8.000')
+  })
+
+  it('纯音频 / 不 seek / 音频直通不带 -noaccurate_seek', () => {
+    expect(buildRemuxArgs({ ...base, audioOnly: true, start: 10 })).not.toContain(
+      '-noaccurate_seek'
+    )
+    expect(
+      buildRemuxArgs({ ...base, audioOnly: false, transcodeAudio: true, start: 0 })
+    ).not.toContain('-noaccurate_seek')
+    expect(
+      buildRemuxArgs({ ...base, audioOnly: false, transcodeAudio: false, start: 10 })
+    ).not.toContain('-noaccurate_seek')
+  })
 })

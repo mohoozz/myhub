@@ -47,7 +47,15 @@ export function buildRemuxArgs(options: RemuxOptions): string[] {
     '10M'
   ]
   const seek = Math.max(0, options.start - REMUX_SEEK_PREROLL)
-  if (seek > 0) args.push('-ss', seek.toFixed(3))
+  if (seek > 0) {
+    // 视频直通只能从目标之前的关键帧开始；音频转码默认精确 seek 会丢弃到目标时间为止的
+    // 采样，导致音频内容比视频超前「目标 - 上一关键帧」的时长（Chromium 按连续音频
+    // 播放，表现为持续音画不同步）。禁掉精确 seek，让音频也从同一关键帧起播。
+    if (!options.audioOnly && options.hasAudio && options.transcodeAudio) {
+      args.push('-noaccurate_seek')
+    }
+    args.push('-ss', seek.toFixed(3))
+  }
   args.push('-i', options.sourceUrl)
 
   if (options.audioOnly) {
