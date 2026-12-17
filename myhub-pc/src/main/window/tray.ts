@@ -1,6 +1,6 @@
 /**
  * 系统托盘（PC-601）：图标 + 菜单（显示/隐藏、播放控制、设置、退出）。
- * 点击托盘图标切换主窗口显示；关闭窗口是否进托盘由 `window.closeToTray` 决定。
+ * 左键点击托盘图标始终显示并聚焦主窗口；关闭窗口是否进托盘由 `window.closeToTray` 决定。
  */
 import { app, Menu, nativeImage, Tray } from 'electron'
 import { join } from 'node:path'
@@ -29,6 +29,17 @@ function toggleWindow(): void {
     win.show()
     win.focus()
   }
+  refreshTray()
+}
+
+/** 左键点击托盘图标：始终显示并聚焦主窗口（即使当前被其他应用遮挡） */
+function showMainWindow(): void {
+  const win = getMainWindow()
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.moveTop()
+  win.focus()
   refreshTray()
 }
 
@@ -108,7 +119,7 @@ export function createTray(): void {
     tray = new Tray(process.platform === 'darwin' ? image.resize({ width: 18, height: 18 }) : image)
     tray.setToolTip(app.getName())
     tray.setContextMenu(buildMenu())
-    tray.on('click', () => toggleWindow())
+    tray.on('click', () => showMainWindow())
     tray.on('right-click', () => refreshTray())
     logger.info('app', '系统托盘已就绪')
   } catch (error) {
