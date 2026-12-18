@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { probeMime } from '@shared/codec'
+import { formatDuration } from '@shared/format'
 import { Icon } from '../../lib/icons'
 import { api } from '../../lib/api'
 import {
@@ -301,7 +302,8 @@ export function PlayerLayer(): JSX.Element | null {
 
   const brightness = settings['reader.brightness'] < 0 ? 0.5 : settings['reader.brightness']
   const dim = Math.round((1 - brightness) * 60)
-  const percent = duration > 0 ? Math.max(0, Math.min(1, time / duration)) : 0
+  const durationSafe = duration > 0 ? duration : (session.duration ?? 0)
+  const percent = durationSafe > 0 ? Math.max(0, Math.min(1, time / durationSafe)) : 0
 
   return (
     <div
@@ -386,7 +388,8 @@ export function PlayerLayer(): JSX.Element | null {
           <div className="mini-meta">
             <div className="mini-title">{session.title || session.name}</div>
             <div className="mini-sub">
-              {session.mediaType === 'audio' ? '音频' : '正在播放'} · {Math.round(percent * 100)}%
+              {session.mediaType === 'audio' ? '音频' : '正在播放'} · {formatDuration(time)} /{' '}
+              {formatDuration(durationSafe)}
             </div>
           </div>
           <div className="mini-actions">
@@ -437,17 +440,6 @@ export function PlayerLayer(): JSX.Element | null {
               }}
             >
               <Icon name={playing ? 'pause' : 'play'} size={16} />
-            </button>
-            <button
-              type="button"
-              className="pbtn"
-              aria-label="展开播放器"
-              onClick={(event) => {
-                event.stopPropagation()
-                usePlayer.getState().setMode('full')
-              }}
-            >
-              <Icon name="maximize" size={15} />
             </button>
             <button
               type="button"

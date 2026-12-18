@@ -175,7 +175,6 @@ type MigrationState = {
 
 export function SettingsPage(): JSX.Element {
   const settings = useApp((state) => state.settings)
-  const connections = useApp((state) => state.connections)
   const setSetting = useApp((state) => state.setSetting)
   const pendingSection = useApp((state) => state.settingsSection)
   const consumeSection = useApp((state) => state.consumeSection)
@@ -588,23 +587,7 @@ export function SettingsPage(): JSX.Element {
 
         <div className="set-body">
           {active === 'connections' && (
-            <>
-              <div className="group">
-                <div className="gh">连接状态</div>
-                <div className="srow">
-                  <span className="lb">
-                    状态缓存
-                    <small>
-                      浏览页与设置页同源驱动；仅在手动测试或应用启动后重判，不会在浏览过程中闪烁
-                    </small>
-                  </span>
-                  <span className="val">
-                    已启用 {connections.filter((item) => item.enabled).length} 个
-                  </span>
-                </div>
-              </div>
-              <ConnectionPanel emptyHint="还没有连接源，先添加一个" />
-            </>
+            <ConnectionPanel emptyHint="还没有连接源，先添加一个" />
           )}
 
           {active === 'reader' && (
@@ -1304,10 +1287,6 @@ export function SettingsPage(): JSX.Element {
                     </button>
                   </div>
                 </Row>
-                <div className="srow faint">
-                  完整文件落到下载目录，与边下边播的分片缓存互不复用；支持暂停后续传（
-                  <span className="mono">.myhub-part</span>）。
-                </div>
               </div>
               <DownloadsQueue />
             </>
@@ -1415,8 +1394,8 @@ export function SettingsPage(): JSX.Element {
                 <div className="gh">版本信息</div>
                 <Row
                   label={
-                    <span className="row" style={{ gap: 10 }}>
-                      <Icon name="logo" size={22} />
+                    <span className="about-brand">
+                      <Icon name="logo" size={24} />
                       <span>MyHub</span>
                     </span>
                   }
