@@ -211,6 +211,11 @@ export function PlayerLayer(): JSX.Element | null {
     void (async (): Promise<void> => {
       await loadSource(video, url)
       if (video.dataset.sourceKey !== key) return
+      // ffprobe 超时降级为启发式探测时 session.duration 为 0；直连层用元数据回填真实时长，
+      // 否则进度条恒为 0 且进度保存被时长门槛拦截
+      if (session.tier === 'A' && Number.isFinite(video.duration) && video.duration > 0) {
+        usePlayer.getState().videoMetadata(video.duration)
+      }
       const local = session.tier === 'B' ? Math.max(0, session.startAt - offset) : session.startAt
       const limit = Number.isFinite(video.duration) ? video.duration - 0.3 : local
       if (local > 0.5 && local < limit) video.currentTime = local

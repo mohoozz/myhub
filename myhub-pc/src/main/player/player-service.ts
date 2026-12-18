@@ -548,6 +548,8 @@ class PlayerService {
       }
     }
 
+    this.lastReportedTime = 0
+    this.lastPhase = 'idle'
     this.state.start(session.id, tier, engine)
     this.state.setReadyInfo(probe.duration)
     this.state.setWarning(warning)
@@ -635,7 +637,17 @@ class PlayerService {
       volume: 1,
       onTime: (seconds, duration) => {
         if (this.current !== context) return
+        const before = this.state.snapshot()
         this.state.report('time', { currentTime: seconds, duration })
+        // mpv 没有渲染层 'playing' 事件：时间确实推进时主动脱离 starting/buffering，
+        // 否则控制层一直停在菊花、进度条不更新
+        if (
+          seconds > 0 &&
+          before.seekTarget === null &&
+          (before.phase === 'starting' || before.phase === 'buffering')
+        ) {
+          this.state.report('playing', { currentTime: seconds, duration })
+        }
         broadcast('evt:player-state', this.state.snapshot())
       },
       onExit: (code) => {
@@ -672,7 +684,7 @@ class PlayerService {
     this.ticker = setInterval(() => {
       if (!this.current) return
       const state = this.state.snapshot()
-      const result = this.state.tick(Date.now(), this.lastReportedTime || state.currentTime)
+      const result = this.state.tick(Date.now(), state.currentTime)
       if (result.actions.length > 0 || result.state.phase !== this.lastPhase) {
         if (result.warning) logger.warn('player', result.warning)
         this.lastPhase = result.state.phase
@@ -691,6 +703,7 @@ class PlayerService {
     const context = this.current
     this.current = null
     this.stopTicker()
+    this.lastReportedTime = 0
     if (!context) {
       broadcast('evt:player-session', null)
       return
@@ -734,6 +747,15 @@ class PlayerService {
     if (!context || report.sessionId !== context.session.id) return
     if (report.engine && context.session.engine !== report.engine) return
     if (report.currentTime !== undefined) this.lastReportedTime = report.currentTime
+    // 渲染层用元数据回填时长（探测降级场景）：同步会话时长，后续保存/切轨/降级都拿到真实总长
+    if (
+      report.duration !== undefined &&
+      report.duration > 0 &&
+      !(context.session.duration > 0)
+    ) {
+      context.session.duration = report.duration
+      broadcast('evt:player-session', context.session)
+    }
     const next = this.state.report(report.kind, report)
     if (report.kind === 'error' && report.message) {
       this.state.setError(report.message)

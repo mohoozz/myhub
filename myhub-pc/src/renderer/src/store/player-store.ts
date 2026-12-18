@@ -160,6 +160,8 @@ interface PlayerUiState {
   toggleChrome(): void
   report(kind: PlayerReportKind, extra?: Partial<PlayerState>): void
   videoTime(currentTime: number, bufferedEnd: number): void
+  /** 探测未拿到时长（启发式降级）时，用 `<video>` 元数据回填真实时长 */
+  videoMetadata(duration: number): void
   videoPlay(): void
   videoPause(): void
   videoWaiting(): void
@@ -328,13 +330,16 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
 
   const saveProgress = (finished?: boolean): void => {
     const { session, time, duration } = get()
-    if (!session || duration <= 0) return
+    if (!session) return
+    const knownDuration = duration > 0
+    // 时长未知（探测降级）时也要落盘当前时间：否则关闭后进度仍为旧值/0，重播无法续接
+    if (!knownDuration && time <= 0 && finished !== true) return
     void api.player
       .progress({
         currentTime: time,
-        duration,
-        percent: clamp01(time / duration),
-        finished: finished ?? time >= duration - 1
+        duration: knownDuration ? duration : 0,
+        percent: knownDuration ? clamp01(time / duration) : 0,
+        finished: finished ?? (knownDuration && time >= duration - 1)
       })
       .catch(() => undefined)
   }
@@ -936,6 +941,16 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       if (get().pendingResume && get().seekPending && !videoElement?.paused) {
         set({ seekPending: false, pendingResume: false })
       }
+    },
+
+    videoMetadata(duration) {
+      const { session } = get()
+      if (!session || !Number.isFinite(duration) || duration <= 0) return
+      if (get().duration > 0) return
+      set({ duration })
+      const time = absoluteTime()
+      report('time', { currentTime: time, duration })
+      syncPositionState(time, duration, get().rate)
     },
 
     videoPlay() {

@@ -49,6 +49,8 @@ export class PlaybackStateMachine {
   private didReachEnd = false
   private lastTime = 0
   private lastTimeAt = 0
+  /** 上一次 tick 观察到的时间：自愈判断以此推进，避免与 report 写入的 lastTime 恒等 */
+  private lastTickTime = 0
   private error: PlayerState['error']
   private warning: string | undefined
 
@@ -67,6 +69,7 @@ export class PlaybackStateMachine {
     this.didReachEnd = false
     this.lastTime = 0
     this.lastTimeAt = 0
+    this.lastTickTime = 0
     this.error = undefined
     this.warning = undefined
   }
@@ -253,13 +256,14 @@ export class PlaybackStateMachine {
 
     const loading = this.phase === 'buffering' || this.phase === 'starting'
     const loadingPhase = this.phase
+    const baseline = this.lastTickTime > 0 ? this.lastTickTime : this.lastTime
     if (
       loading &&
       this.seekTarget === null &&
       this.lastTimeAt > 0 &&
       now - this.lastTimeAt <= TIME_ADVANCE_WINDOW_MS &&
-      currentTime > this.lastTime &&
-      currentTime - this.lastTime <= TIME_ADVANCE_MAX_DELTA
+      currentTime > baseline &&
+      currentTime - baseline <= TIME_ADVANCE_MAX_DELTA
     ) {
       this.phase = 'playing'
       actions.push('resume-play')
@@ -267,6 +271,7 @@ export class PlaybackStateMachine {
     }
     this.lastTime = currentTime
     this.lastTimeAt = now
+    this.lastTickTime = currentTime
 
     return {
       state: this.snapshot(),
