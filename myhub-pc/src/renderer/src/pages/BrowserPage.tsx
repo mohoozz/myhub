@@ -24,7 +24,6 @@ import { api } from '../lib/api'
 import { Icon } from '../lib/icons'
 import { useShortcutContext } from '../lib/use-shortcuts'
 import { useApp } from '../store/app-store'
-import { usePlayer } from '../store/player-store'
 import { Modal } from '../components/Modal'
 
 type PanelKind = 'grid' | 'history' | 'bookmarks' | 'downloads' | null
@@ -33,8 +32,6 @@ const EMPTY_STATE: BrowserState = { tabs: [], activeId: null, closedCount: 0, bo
 const ZERO_RECT = { x: 0, y: 0, width: 0, height: 0 }
 /** 收起态胶囊占位高度（含底部留白）：原生视图让出这段，胶囊才可见可点 */
 const CAPSULE_INSET = 62
-/** 底部 mini 播放条占位（网页视图是原生层，会盖住 DOM，必须让出这段） */
-const MINI_INSET = 76
 /** 窗口高度低于该值自动收起工具栏 */
 const SHORT_HEIGHT = 430
 
@@ -51,7 +48,6 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
   const engine = useApp((state) => state.settings['browser.searchEngine'])
   const customTemplate = useApp((state) => state.settings['browser.customSearchTemplate'])
   const showTabStrip = useApp((state) => state.settings['browser.showTabStrip'])
-  const miniSession = usePlayer((state) => state.session !== null && state.mode === 'mini')
 
   const [state, setState] = useState<BrowserState>(EMPTY_STATE)
   const [editing, setEditing] = useState(false)
@@ -115,10 +111,8 @@ export function BrowserPage({ active }: { active: boolean }): JSX.Element {
   stripOrderRef.current = stripOrder
 
   const hasPage = Boolean(activeTab && activeTab.url !== '' && !activeTab.suspended)
-  /** 原生视图底部让出高度：mini 播放条 / 收起态胶囊需要露在页面之上 */
-  const bottomInset = hasPage
-    ? Math.max(collapsed ? CAPSULE_INSET : 0, miniSession ? MINI_INSET : 0)
-    : 0
+  /** 原生视图底部让出高度：仅收起态胶囊需要露在页面之上（mini 播放条在本页不显示） */
+  const bottomInset = hasPage && collapsed ? CAPSULE_INSET : 0
   const insetRef = useRef(bottomInset)
   insetRef.current = bottomInset
 

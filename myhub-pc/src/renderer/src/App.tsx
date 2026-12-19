@@ -164,7 +164,7 @@ export function App(): JSX.Element {
           className={sidebarOpen ? 'sidebar-scrim open' : 'sidebar-scrim'}
           onClick={() => setSidebarOpen(false)}
         />
-        <main className={mini ? 'content has-mini' : 'content'}>
+        <main className={mini && page !== 'browser' ? 'content has-mini' : 'content'}>
           <PageHost visible={page === 'browse'}>
             <BrowsePage />
           </PageHost>
