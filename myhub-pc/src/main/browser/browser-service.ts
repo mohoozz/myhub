@@ -56,6 +56,20 @@ const ZOOM_MAX = 3
 const SCROLL_CHANNEL = 'myhub:browser-scroll'
 /** 允许交给系统处理的非 http(s) 协议（其余如 javascript:/file: 一律丢弃） */
 const EXTERNAL_SCHEME = /^(mailto|tel):/i
+/**
+ * 暗色主题下的网页滚动条：系统原生滚动条是浅色的，与夜间模式不协调。
+ * 仅通过媒体查询在暗色下生效，浅色模式保持网页原样；`prefers-color-scheme` 跟随
+ * `nativeTheme.themeSource`，切换主题时无需重新注入。
+ */
+const DARK_SCROLLBAR_CSS = `
+@media (prefers-color-scheme: dark) {
+  *::-webkit-scrollbar { width: 9px !important; height: 9px !important; }
+  *::-webkit-scrollbar-track { background: transparent !important; }
+  *::-webkit-scrollbar-thumb { background: #45454c !important; border-radius: 5px !important; }
+  *::-webkit-scrollbar-thumb:hover { background: #6b6b74 !important; }
+  *::-webkit-scrollbar-corner { background: transparent !important; }
+}
+`
 
 interface TabRecord {
   id: string
@@ -596,6 +610,12 @@ export class BrowserService {
   }
 
   private wireView(tab: TabRecord, wc: WebContents): void {
+    // 每次新文档就绪后注入暗色滚动条样式（insertCSS 不跨导航保留）
+    wc.on('dom-ready', () => {
+      if (wc.isDestroyed()) return
+      void wc.insertCSS(DARK_SCROLLBAR_CSS).catch(() => undefined)
+    })
+
     wc.setWindowOpenHandler(({ url }) => {
       if (isHttpUrl(url)) {
         this.newTab({

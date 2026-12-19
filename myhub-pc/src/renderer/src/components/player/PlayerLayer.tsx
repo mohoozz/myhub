@@ -22,6 +22,7 @@ import {
 } from '../../store/player-store'
 import { useApp } from '../../store/app-store'
 import { PlayerChrome } from './PlayerChrome'
+import { useChromeAutoHide } from './use-chrome-auto-hide'
 import { usePlayerShortcuts } from './use-player-shortcuts'
 
 const SUBTITLE_EXTS = ['srt', 'ass', 'ssa', 'vtt']
@@ -273,6 +274,7 @@ export function PlayerLayer(): JSX.Element | null {
   }
 
   usePlayerShortcuts(Boolean(session))
+  const chromeAutoHide = useChromeAutoHide()
 
   const onDrop = (event: React.DragEvent<HTMLDivElement>): void => {
     event.preventDefault()
@@ -461,6 +463,7 @@ export function PlayerLayer(): JSX.Element | null {
         <div
           className="player-full"
           onClick={onSurfaceClick}
+          onMouseMove={chromeAutoHide.onMouseMove}
           onDoubleClick={() => {
             const state = usePlayer.getState()
             if (!state.locked) state.togglePlay()
@@ -475,7 +478,10 @@ export function PlayerLayer(): JSX.Element | null {
           onMouseUp={(event) => {
             if (event.button === 2) endFast()
           }}
-          onMouseLeave={() => endFast()}
+          onMouseLeave={() => {
+            endFast()
+            chromeAutoHide.onMouseLeave()
+          }}
         >
           <div className="player-stage" ref={fullSlotRef} />
           {session.engine === 'mpv' ? (

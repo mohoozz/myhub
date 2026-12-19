@@ -47,6 +47,7 @@ const NUMBER_RANGES: Partial<Record<SettingsKey, [number, number, boolean?]>> = 
   'player.subtitleFontSize': [8, 64],
   'player.subtitleDelay': [-60, 60],
   'player.seekStepSeconds': [1, 120],
+  'player.chromeAutoHideSeconds': [0, 60, true],
   'browser.maxTabs': [1, 50, true],
   'cache.totalLimitMB': [64, 1_048_576, true],
   'trash.retentionDays': [1, 90, true]

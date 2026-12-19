@@ -182,6 +182,8 @@ let lastTimeReportAt = 0
 let lastProgressAt = 0
 let preparedSessionId: string | null = null
 let listenersBound = false
+/** 本模块注册的事件监听注销函数（热更新卸载时清理，避免旧 store 的监听继续处理事件） */
+let bridgeDisposers: Array<() => void> = []
 let pendingOpen = 0
 /** 已尝试过降级的层（`sessionId:tier`），防止 A→B→A 反复重开 */
 let fallbackTriedKey: string | null = null
@@ -328,18 +330,19 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       .catch(() => undefined)
   }
 
-  const saveProgress = (finished?: boolean): void => {
+  const saveProgress = (finished?: boolean, at?: number): void => {
     const { session, time, duration } = get()
     if (!session) return
+    const currentTime = at === undefined ? time : at
     const knownDuration = duration > 0
     // 时长未知（探测降级）时也要落盘当前时间：否则关闭后进度仍为旧值/0，重播无法续接
-    if (!knownDuration && time <= 0 && finished !== true) return
+    if (!knownDuration && currentTime <= 0 && finished !== true) return
     void api.player
       .progress({
-        currentTime: time,
+        currentTime,
         duration: knownDuration ? duration : 0,
-        percent: knownDuration ? clamp01(time / duration) : 0,
-        finished: finished ?? (knownDuration && time >= duration - 1)
+        percent: knownDuration ? clamp01(currentTime / duration) : 0,
+        finished: finished ?? (knownDuration && currentTime >= duration - 1)
       })
       .catch(() => undefined)
   }
@@ -548,9 +551,20 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     },
 
     async close() {
-      const floating = get().floating
-      const wasFullscreen = get().fullscreen
-      if (get().session) saveProgress()
+      const state = get()
+      const floating = state.floating
+      const wasFullscreen = state.fullscreen
+      if (state.session) {
+        const ended = state.status?.phase === 'ended' || state.status?.ended === true
+        if (ended) {
+          // 结束时主进程 status 才是权威位置：渲染层 time 可能尚未跟进（甚至为 0），
+          // 直接用它会把手动/自动关闭的已完成进度覆盖成 0
+          const endedAt = state.status?.currentTime ?? 0
+          saveProgress(true, endedAt > 0 ? endedAt : state.time)
+        } else {
+          saveProgress()
+        }
+      }
       resetPlayer()
       if (wasFullscreen) void api.player.setFullscreen(false).catch(() => undefined)
       try {
@@ -1064,7 +1078,7 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
   if (listenersBound) return
   listenersBound = true
 
-  api.on('evt:player-session', (session) => {
+  const offSession = api.on('evt:player-session', (session) => {
     if (!session) {
       if (pendingOpen > 0 || usePlayer.getState().busy) return
       if (usePlayer.getState().session) {
@@ -1075,7 +1089,7 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
     usePlayer.getState().adoptSession(session)
   })
 
-  api.on('evt:player-state', (status) => {
+  const offState = api.on('evt:player-state', (status) => {
     const state = usePlayer.getState()
     if (state.session && status.sessionId && status.sessionId !== state.session.id) return
     usePlayer.setState({ status })
@@ -1093,17 +1107,21 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
     }
     if (status.phase === 'ended') {
       usePlayer.setState({ chromeVisible: true, nextDismissed: false })
+      // 设置开启时播完直接退出播放界面（HTML5 与 mpv 共用同一状态事件）
+      if (state.session && useApp.getState().settings['player.closeOnEnded']) {
+        void state.close()
+      }
     }
     if (status.phase === 'error' && status.error) {
       usePlayer.setState({ error: status.error, chromeVisible: true })
     }
   })
 
-  api.on('evt:player-float', ({ floating }) => {
+  const offFloat = api.on('evt:player-float', ({ floating }) => {
     usePlayer.setState({ floating, mode: floating ? 'mini' : 'full' })
   })
 
-  api.on('evt:player-fullscreen', ({ fullscreen }) => {
+  const offFullscreen = api.on('evt:player-fullscreen', ({ fullscreen }) => {
     const previous = usePlayer.getState().fullscreen
     usePlayer.setState({ fullscreen })
     if (previous && !fullscreen) {
@@ -1113,6 +1131,8 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
       }
     }
   })
+
+  bridgeDisposers = [offSession, offState, offFloat, offFullscreen]
 
   if (
     options.mediaSession !== false &&
@@ -1138,4 +1158,17 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
       if (details.seekTime !== undefined) void usePlayer.getState().seekTo(details.seekTime)
     })
   }
+}
+
+// 开发态热更新会重新执行本模块：注销旧模块的事件监听，避免旧 store（其 time 停在初始值）
+// 继续响应 ended 等事件，与当前 store 重复处理并在自动关闭时写回错误进度
+const hot = (
+  import.meta as ImportMeta & { hot?: { dispose(callback: () => void): void } }
+).hot
+if (hot) {
+  hot.dispose(() => {
+    for (const dispose of bridgeDisposers) dispose()
+    bridgeDisposers = []
+    listenersBound = false
+  })
 }

@@ -63,6 +63,10 @@ export interface SettingsShape {
   'player.autoFloatOnMinimize': boolean
   'player.startFullscreen': boolean
   'player.syncSystemVolume': boolean
+  /** 播放到结尾后自动退出播放界面 */
+  'player.closeOnEnded': boolean
+  /** 标题栏 / 操作栏无操作后自动隐藏的秒数，0 表示关闭 */
+  'player.chromeAutoHideSeconds': number
   'player.remuxAudioTranscode': RemuxAudioPolicy
   // 音乐（暂缓）
   'music.queueRemovalSyncsList': boolean
@@ -141,6 +145,8 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   'player.autoFloatOnMinimize': false,
   'player.startFullscreen': false,
   'player.syncSystemVolume': false,
+  'player.closeOnEnded': true,
+  'player.chromeAutoHideSeconds': 3,
   'player.remuxAudioTranscode': 'aac',
   'music.queueRemovalSyncsList': true,
   'browser.searchEngine': 'bing',

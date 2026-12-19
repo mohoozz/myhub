@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +50,26 @@ const TYPE_ICON: Record<FileEntry['mediaType'], IconName> = {
 
 /** 页内拖拽移动/复制（与系统文件拖入上传区分） */
 const INTERNAL_DRAG_MIME = 'application/x-myhub-paths'
+
+/** 每个目录的滚动位置记忆条数上限（超出后淘汰最早记录） */
+const DIR_MEMORY_LIMIT = 200
+
+interface DirMemory {
+  scrollTop: number
+  /** 从该目录点击进入下级目录时的条目路径，返回时用于保证其仍在视口内 */
+  entryPath: string | null
+}
+
+interface PendingRestore {
+  connId: string
+  dir: string
+  scrollTop: number
+  entryPath: string | null
+}
+
+function dirMemoryKey(connId: string, dir: string): string {
+  return `${connId}\u0000${dir}`
+}
 
 interface DirError {
   message: string
@@ -127,6 +148,8 @@ export function BrowsePage(): JSX.Element {
   const dragDepth = useRef(0)
   const navGuard = useRef(0)
   const openGuard = useRef(0)
+  const dirMemory = useRef(new Map<string, DirMemory>())
+  const pendingRestore = useRef<PendingRestore | null>(null)
 
   const [connId, setConnId] = useState<string | null>(null)
   const [dir, setDir] = useState('/')
@@ -165,6 +188,28 @@ export function BrowsePage(): JSX.Element {
     listingRef.current = next
     setListing(next)
   }, [])
+
+  /** 记录当前目录的滚动位置（仅在列表确实渲染着该目录时记录，避免加载态覆盖为 0） */
+  const rememberDir = useCallback(
+    (targetConn: string, targetDir: string, entryPath: string | null) => {
+      const current = listingRef.current
+      if (!current || current.connId !== targetConn || current.dir !== targetDir) return
+      const key = dirMemoryKey(targetConn, targetDir)
+      const memory = dirMemory.current
+      const prev = memory.get(key)
+      memory.delete(key)
+      memory.set(key, {
+        scrollTop: scrollRef.current?.scrollTop ?? 0,
+        entryPath: entryPath ?? prev?.entryPath ?? null
+      })
+      while (memory.size > DIR_MEMORY_LIMIT) {
+        const oldest = memory.keys().next().value
+        if (oldest === undefined) break
+        memory.delete(oldest)
+      }
+    },
+    []
+  )
 
   const connection = useMemo(
     () => connections.find((item) => item.id === connId) ?? null,
@@ -228,6 +273,24 @@ export function BrowsePage(): JSX.Element {
     void load(connId, dir, false)
   }, [connId, dir, load])
 
+  // 返回上一级后恢复目录的滚动位置（等目标目录列表渲染完成再应用，避免被加载占位夹回顶部）
+  useLayoutEffect(() => {
+    const pending = pendingRestore.current
+    if (!pending) return
+    if (connId !== pending.connId || dir !== pending.dir) return
+    if (loading || !listing || listing.connId !== connId || listing.dir !== dir) return
+    pendingRestore.current = null
+    const element = scrollRef.current
+    if (!element) return
+    element.scrollTop = pending.scrollTop
+    if (pending.entryPath) {
+      element
+        .querySelector<HTMLElement>(`[data-path="${CSS.escape(pending.entryPath)}"]`)
+        ?.scrollIntoView({ block: 'nearest' })
+    }
+    setSearchCollapsed(element.scrollTop > 56)
+  }, [connId, dir, loading, listing])
+
   useEffect(() => {
     const unsubscribe = api.on('evt:dir-updated', (update) => {
       if (update.connId === connId && update.dir === dir) {
@@ -267,6 +330,7 @@ export function BrowsePage(): JSX.Element {
   // 重复点击导航项 → 回到起始页（连接源列表）
   useEffect(() => {
     if (resetToken === 0) return
+    pendingRestore.current = null
     setConnId(null)
     setDir('/')
     commitListing(null)
@@ -335,6 +399,7 @@ export function BrowsePage(): JSX.Element {
   }
 
   const openConnection = (target: ConnectionView): void => {
+    pendingRestore.current = null
     setConnId(target.id)
     setDir('/')
     commitListing(null)
@@ -353,14 +418,21 @@ export function BrowsePage(): JSX.Element {
     setPulsePath(null)
     setSearchCollapsed(false)
     if (dir !== '/') {
+      const parent = parentPath(dir)
+      rememberDir(connId, dir, null)
+      const saved = dirMemory.current.get(dirMemoryKey(connId, parent))
+      pendingRestore.current = saved
+        ? { connId, dir: parent, scrollTop: saved.scrollTop, entryPath: saved.entryPath }
+        : null
       navGuard.current = Date.now()
       commitListing(null)
       setLoading(true)
-      setDir(parentPath(dir))
+      setDir(parent)
       setSelection(new Set())
       setAnchor(null)
       setQuery('')
     } else {
+      pendingRestore.current = null
       setConnId(null)
       commitListing(null)
       setDirError(null)
@@ -368,7 +440,7 @@ export function BrowsePage(): JSX.Element {
       setQuery('')
     }
     setMultiMode(false)
-  }, [connId, dir, commitListing])
+  }, [connId, dir, commitListing, rememberDir])
 
   /** 目录里排在最前的「..」卡片：返回上一级（300ms 内重复点击只跳一级） */
   const goUp = useCallback((): void => {
@@ -396,6 +468,8 @@ export function BrowsePage(): JSX.Element {
       if (!connId) return
       if (entry.isDir) {
         // 先切到下一级（路径栏立即更新），再显示加载提示，避免点击后毫无反应
+        rememberDir(connId, dir, entry.path)
+        pendingRestore.current = null
         navGuard.current = Date.now()
         commitListing(null)
         setLoading(true)
@@ -447,7 +521,17 @@ export function BrowsePage(): JSX.Element {
       }
       toast(`「${entry.name}」暂不支持打开；可右键「以纯文本查看」`)
     },
-    [connId, imagesOf, openViewer, beginOpening, finishOpening, toast, commitListing]
+    [
+      connId,
+      dir,
+      imagesOf,
+      openViewer,
+      beginOpening,
+      finishOpening,
+      toast,
+      commitListing,
+      rememberDir
+    ]
   )
 
   const applySort = (next: SortPreference): void => {
@@ -1122,6 +1206,7 @@ export function BrowsePage(): JSX.Element {
   useEffect(() => {
     if (!locateTarget) return
     const target = locateTarget
+    pendingRestore.current = null
     setConnId(target.connId)
     setDir(parentPath(target.path))
     setQuery('')

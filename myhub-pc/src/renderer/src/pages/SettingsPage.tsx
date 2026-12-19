@@ -748,6 +748,22 @@ export function SettingsPage(): JSX.Element {
                   value={settings['player.audioOnlyByDefault']}
                   onChange={(next) => void setSetting('player.audioOnlyByDefault', next)}
                 />
+                <ToggleRow
+                  label="播放完成后关闭界面"
+                  hint="播放到结尾时自动退出播放界面，关闭后保留完整播放进度"
+                  value={settings['player.closeOnEnded']}
+                  onChange={(next) => void setSetting('player.closeOnEnded', next)}
+                />
+                <RangeRow
+                  label="控制栏自动隐藏"
+                  hint="标题栏与操作栏无操作后自动隐藏；鼠标移到顶部或底部区域时重新显示，0 表示关闭（点击切换）"
+                  min={0}
+                  max={60}
+                  step={1}
+                  value={settings['player.chromeAutoHideSeconds']}
+                  onChange={(next) => void setSetting('player.chromeAutoHideSeconds', next)}
+                  format={(next) => (next <= 0 ? '关闭' : `${next} 秒`)}
+                />
               </div>
 
               <div className="group">

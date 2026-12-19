@@ -10,6 +10,7 @@ import { api } from '../../lib/api'
 import { initPlayerBridge, usePlayer } from '../../store/player-store'
 import { useApp } from '../../store/app-store'
 import { PlayerChrome } from './PlayerChrome'
+import { useChromeAutoHide } from './use-chrome-auto-hide'
 import { usePlayerShortcuts } from './use-player-shortcuts'
 
 const INTERACTIVE_SELECTOR =
@@ -43,9 +44,11 @@ export function PlayerOverlay(): JSX.Element | null {
     void api.player.overlayInteractive(value).catch(() => undefined)
   }
 
+  const chromeAutoHide = useChromeAutoHide()
+
   // 穿透状态下依然会收到转发的 mousemove：据此判断是否该接管鼠标
   const onMouseMove = (event: React.MouseEvent<HTMLDivElement>): void => {
-    usePlayer.getState().pokeChrome()
+    chromeAutoHide.onMouseMove(event)
     if (draggingRef.current) return
     const element = document.elementFromPoint(event.clientX, event.clientY)
     justify(Boolean(element?.closest(INTERACTIVE_SELECTOR)))
@@ -77,6 +80,7 @@ export function PlayerOverlay(): JSX.Element | null {
     <div
       className="player-layer full overlay"
       onMouseMove={onMouseMove}
+      onMouseLeave={chromeAutoHide.onMouseLeave}
       onMouseDown={onMouseDown}
       onMouseUp={() => {
         draggingRef.current = false
