@@ -1514,13 +1514,40 @@ export function BrowsePage(): JSX.Element {
             <div className="detail">首次进入或网络较慢时可能需要几秒</div>
           </div>
         ) : entries.length === 0 ? (
-          <div className="state-box">
-            <span className="big">
-              <Icon name="folder" size={38} />
-            </span>
-            <div>此目录是空的</div>
-            <div className="detail">拖拽文件到窗口即可上传，或点击工具栏「上传」按钮。</div>
-          </div>
+          <>
+            {showParent ? (
+              viewMode === 'grid' ? (
+                <div className="grid" style={gridStyle(fileNameLines)}>
+                  <div className="gcard parent-card" title="返回上一级目录" onClick={goUp}>
+                    <div className="cover">
+                      <Icon name="arrow-left" size={30} />
+                    </div>
+                    <div className="cname">..</div>
+                    <div className="ccap">返回上一级</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="list">
+                  <div className="lrow parent-row" title="返回上一级目录" onClick={goUp}>
+                    <div className="thumb">
+                      <Icon name="arrow-left" size={20} />
+                    </div>
+                    <div className="meta">
+                      <div className="n">..</div>
+                      <div className="s">返回上一级目录</div>
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : null}
+            <div className="state-box">
+              <span className="big">
+                <Icon name="folder" size={38} />
+              </span>
+              <div>此目录是空的</div>
+              <div className="detail">拖拽文件到窗口即可上传，或点击工具栏「上传」按钮。</div>
+            </div>
+          </>
         ) : visibleEntries.length === 0 ? (
           <div className="state-box">
             <span className="big">
