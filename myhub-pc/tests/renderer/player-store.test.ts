@@ -106,7 +106,13 @@ function makeSession(id: string, duration: number): PlayerSession {
     fingerprint: 'fp',
     startAt: 0,
     title: id,
-    probe: { duration, source: 'ffprobe', video: [], audio: [], subtitle: [] } as unknown as PlayerSession['probe'],
+    probe: {
+      duration,
+      source: 'ffprobe',
+      video: [],
+      audio: [],
+      subtitle: []
+    } as unknown as PlayerSession['probe'],
     audioTracks: [],
     subtitleTracks: [],
     audioTrack: 0,
@@ -165,6 +171,7 @@ describe('player-store 进度落盘', () => {
       desiredPlay: false,
       seekPending: false,
       pendingResume: false,
+      seekPreview: null,
       error: null
     })
   })
@@ -247,5 +254,74 @@ describe('player-store 进度落盘', () => {
       percent: 0,
       finished: false
     })
+  })
+
+  it('长按方向键自动重复时累积目标，停键 200ms 后才合并下发一次 seek', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', globalThis)
+    const seek = vi.spyOn(h.api.player, 'seek')
+    const session = makeSession('seek-repeat', 600)
+    usePlayer.getState().adoptSession(session)
+    usePlayer.setState({ time: 100, duration: 600 })
+
+    try {
+      // 首次按下立即 seek
+      usePlayer.getState().seekBy(10)
+      expect(seek).toHaveBeenCalledTimes(1)
+      expect(seek).toHaveBeenLastCalledWith(110)
+
+      // 自动重复只累积预览，不逐次触发加载
+      usePlayer.getState().seekBy(10, true)
+      usePlayer.getState().seekBy(10, true)
+      usePlayer.getState().seekBy(10, true)
+      expect(seek).toHaveBeenCalledTimes(1)
+      expect(usePlayer.getState().seekPreview).toBe(140)
+
+      vi.advanceTimersByTime(199)
+      expect(seek).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1)
+      expect(seek).toHaveBeenCalledTimes(2)
+      expect(seek).toHaveBeenLastCalledWith(140)
+      expect(usePlayer.getState().time).toBe(140)
+      expect(usePlayer.getState().seekPreview).toBeNull()
+    } finally {
+      await Promise.resolve()
+      await Promise.resolve()
+      vi.advanceTimersByTime(1000)
+      seek.mockRestore()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('长按累积后的下一次按键会接着合并目标立即跳转', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', globalThis)
+    const seek = vi.spyOn(h.api.player, 'seek')
+    const session = makeSession('seek-repeat-tap', 600)
+    usePlayer.getState().adoptSession(session)
+    usePlayer.setState({ time: 100, duration: 600 })
+
+    try {
+      usePlayer.getState().seekBy(10)
+      usePlayer.getState().seekBy(10, true)
+      usePlayer.getState().seekBy(10, true)
+      expect(usePlayer.getState().seekPreview).toBe(130)
+      expect(seek).toHaveBeenCalledTimes(1)
+
+      // 合并窗口内再次按下：直接跳到累积后的目标（130 + 10）
+      usePlayer.getState().seekBy(10)
+      expect(seek).toHaveBeenCalledTimes(2)
+      expect(seek).toHaveBeenLastCalledWith(140)
+      vi.advanceTimersByTime(500)
+      expect(seek).toHaveBeenCalledTimes(2)
+    } finally {
+      await Promise.resolve()
+      await Promise.resolve()
+      vi.advanceTimersByTime(1000)
+      seek.mockRestore()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })

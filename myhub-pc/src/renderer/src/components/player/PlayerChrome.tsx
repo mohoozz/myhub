@@ -78,6 +78,7 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
   const session = usePlayer((state) => state.session)
   const status = usePlayer((state) => state.status)
   const time = usePlayer((state) => state.time)
+  const seekPreview = usePlayer((state) => state.seekPreview)
   const bufferedEnd = usePlayer((state) => state.bufferedEnd)
   const duration = usePlayer((state) => state.duration)
   const rate = usePlayer((state) => state.rate)
@@ -110,7 +111,8 @@ export function PlayerChrome({ overlay = false }: { overlay?: boolean } = {}): J
 
   const durationSafe = duration > 0 ? duration : (session?.duration ?? 0)
   const seekTarget = status?.seekTarget ?? null
-  const displayTime = dragTime ?? (seekTarget !== null ? seekTarget : time)
+  const displayTime =
+    dragTime ?? (seekPreview !== null ? seekPreview : seekTarget !== null ? seekTarget : time)
   const percent = durationSafe > 0 ? Math.max(0, Math.min(1, displayTime / durationSafe)) : 0
   const bufferedPercent =
     durationSafe > 0 ? Math.max(percent, Math.min(1, bufferedEnd / durationSafe)) : 0

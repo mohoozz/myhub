@@ -119,6 +119,8 @@ interface PlayerUiState {
   desiredPlay: boolean
   pendingResume: boolean
   seekPending: boolean
+  /** 长按方向键累积 seek 时的预览时间（停键合并下发前不真正加载） */
+  seekPreview: number | null
   locked: boolean
   lockHint: boolean
   chromeVisible: boolean
@@ -135,7 +137,8 @@ interface PlayerUiState {
   play(): void
   pause(): void
   seekTo(target: number, hint?: string): Promise<void>
-  seekBy(delta: number): void
+  /** `repeat` 为 true 表示键盘自动重复：累积到停键后合并下发，避免逐次重启加载 */
+  seekBy(delta: number, repeat?: boolean): void
   setRate(rate: number): void
   adjustRate(delta: number): void
   setVolume(volume: number): void
@@ -175,9 +178,14 @@ interface PlayerUiState {
 let videoElement: HTMLVideoElement | null = null
 /** Tier B 流内 0 对应的绝对秒数（-ss 预卷后时间轴归零） */
 let sourceOffset = 0
+/** 长按方向键合并窗口：自动重复期间只更新预览，停键超过该时长后下发一次 seek */
+const SEEK_REPEAT_COALESCE_MS = 200
 let feedbackSeed = 0
 let feedbackTimer: number | null = null
 let lockHintTimer: number | null = null
+let repeatSeekTimer: number | null = null
+let repeatSeek: { sessionId: string; target: number; origin: number } | null = null
+let lastKeySeek: { sessionId: string; target: number; origin: number } | null = null
 let lastTimeReportAt = 0
 let lastProgressAt = 0
 let preparedSessionId: string | null = null
@@ -193,6 +201,15 @@ const TIME_REPORT_MS = 1000
 const PROGRESS_SAVE_MS = 10_000
 const REMUX_PREROLL = 2
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+function cancelRepeatSeek(): void {
+  if (repeatSeekTimer !== null) {
+    window.clearTimeout(repeatSeekTimer)
+    repeatSeekTimer = null
+  }
+  repeatSeek = null
+  lastKeySeek = null
+}
 
 export function setVideoElement(element: HTMLVideoElement | null): void {
   videoElement = element
@@ -375,6 +392,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     if (lockHintTimer !== null) window.clearTimeout(lockHintTimer)
     feedbackTimer = null
     lockHintTimer = null
+    cancelRepeatSeek()
     preparedSessionId = null
     lastTimeReportAt = 0
     lastProgressAt = 0
@@ -392,6 +410,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       desiredPlay: false,
       pendingResume: false,
       seekPending: false,
+      seekPreview: null,
       locked: false,
       lockHint: false,
       chromeVisible: true,
@@ -435,6 +454,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     desiredPlay: false,
     pendingResume: false,
     seekPending: false,
+    seekPreview: null,
     locked: false,
     lockHint: false,
     chromeVisible: true,
@@ -454,6 +474,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       const mustFull =
         !same && session.engine === 'mpv' && (get().mode !== 'full' || get().floating)
       if (mustFull && get().floating) void api.player.exitFloat().catch(() => undefined)
+      if (!same) cancelRepeatSeek()
       set({
         session,
         busy: false,
@@ -466,6 +487,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
               bufferedEnd: 0,
               seekPending: false,
               pendingResume: false,
+              seekPreview: null,
               nextDismissed: false,
               desiredPlay: true
             })
@@ -626,7 +648,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       const { session } = get()
       if (!session) return
       if (session.engine === 'mpv') {
-        set({ time: target })
+        set({ time: target, seekPreview: null })
         try {
           unwrap(await api.player.seek(target))
         } catch (error) {
@@ -636,13 +658,16 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         return
       }
       const video = videoElement
-      if (!video) return
+      if (!video) {
+        set({ seekPreview: null })
+        return
+      }
       const duration = get().duration || session.duration
       const clamped = Math.max(0, duration > 0 ? Math.min(duration - 0.2, target) : target)
       const bufferedEnd = Math.max(get().bufferedEnd, bufferedEndOf(video))
       const needsPause = clamped > bufferedEnd + 0.25
       const wasPlaying = !video.paused
-      set({ time: clamped, seekPending: true })
+      set({ time: clamped, seekPending: true, seekPreview: null })
       if (needsPause && wasPlaying) {
         // 未缓冲 seek 先停帧：此帧 pause() 不回报，避免菊花消失 / 进度回弹
         set({ pendingResume: true })
@@ -667,10 +692,55 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       get().showFeedback('forward', formatDuration(clamped), hint)
     },
 
-    seekBy(delta) {
-      const { time, duration } = get()
-      const target = Math.max(0, duration > 0 ? Math.min(duration, time + delta) : time + delta)
-      void get().seekTo(target, `${delta > 0 ? '+' : ''}${Math.round(delta)}s`)
+    seekBy(delta, repeat = false) {
+      const { session, time, duration, seekPreview } = get()
+      if (!session) return
+      const clampTarget = (value: number): number =>
+        Math.max(0, duration > 0 ? Math.min(duration, value) : value)
+      const hintOf = (origin: number, target: number): string => {
+        const total = target - origin
+        return `${total > 0 ? '+' : ''}${Math.round(total)}s`
+      }
+      if (!repeat) {
+        // 首次按下：立即跳转；若上一轮长按还在合并窗口内，直接接着它的目标继续
+        if (repeatSeekTimer !== null) {
+          window.clearTimeout(repeatSeekTimer)
+          repeatSeekTimer = null
+        }
+        const queued = repeatSeek?.sessionId === session.id ? repeatSeek : null
+        repeatSeek = null
+        const base = queued ? queued.target : time
+        const origin = queued ? queued.origin : base
+        const target = clampTarget(base + delta)
+        lastKeySeek = { sessionId: session.id, target, origin }
+        void get().seekTo(target, hintOf(origin, target))
+        return
+      }
+      // 自动重复：只累积目标并更新预览，停键后合并下发一次 seek，
+      // 避免 Tier B 每次重复都重启 ffmpeg / Tier C 堆积精确 seek 命令
+      const queued = repeatSeek?.sessionId === session.id ? repeatSeek : null
+      const last = lastKeySeek?.sessionId === session.id ? lastKeySeek : null
+      const base = queued ? queued.target : last ? last.target : (seekPreview ?? time)
+      const origin = queued ? queued.origin : last ? last.origin : base
+      const target = clampTarget(base + delta)
+      const hint = hintOf(origin, target)
+      repeatSeek = { sessionId: session.id, target, origin }
+      set({ seekPreview: target })
+      get().showFeedback('forward', formatDuration(target), hint)
+      if (repeatSeekTimer !== null) window.clearTimeout(repeatSeekTimer)
+      repeatSeekTimer = window.setTimeout(() => {
+        repeatSeekTimer = null
+        const pendingSeek = repeatSeek
+        repeatSeek = null
+        if (!pendingSeek) return
+        const current = get()
+        if (current.session?.id !== pendingSeek.sessionId) {
+          set({ seekPreview: null })
+          return
+        }
+        lastKeySeek = pendingSeek
+        void current.seekTo(pendingSeek.target, hintOf(pendingSeek.origin, pendingSeek.target))
+      }, SEEK_REPEAT_COALESCE_MS)
     },
 
     setRate(rate) {
@@ -1162,9 +1232,7 @@ export function initPlayerBridge(options: { mediaSession?: boolean } = {}): void
 
 // 开发态热更新会重新执行本模块：注销旧模块的事件监听，避免旧 store（其 time 停在初始值）
 // 继续响应 ended 等事件，与当前 store 重复处理并在自动关闭时写回错误进度
-const hot = (
-  import.meta as ImportMeta & { hot?: { dispose(callback: () => void): void } }
-).hot
+const hot = (import.meta as ImportMeta & { hot?: { dispose(callback: () => void): void } }).hot
 if (hot) {
   hot.dispose(() => {
     for (const dispose of bridgeDisposers) dispose()

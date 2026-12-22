@@ -13,7 +13,7 @@ export function usePlayerShortcuts(enabled: boolean): void {
 
   useShortcutContext(
     'player',
-    (def) => {
+    (def, event) => {
       const state = usePlayer.getState()
       const volumeStep = settings['player.volumeStep'] || 0.05
       const adjustBrightness = (delta: number): void => {
@@ -29,16 +29,16 @@ export function usePlayerShortcuts(enabled: boolean): void {
           state.togglePlay()
           return true
         case 'player.seekBack':
-          state.seekBy(-settings['player.seekStepSeconds'])
+          state.seekBy(-settings['player.seekStepSeconds'], event.repeat)
           return true
         case 'player.seekForward':
-          state.seekBy(settings['player.seekStepSeconds'])
+          state.seekBy(settings['player.seekStepSeconds'], event.repeat)
           return true
         case 'player.seekBackFine':
-          state.seekBy(-5)
+          state.seekBy(-5, event.repeat)
           return true
         case 'player.seekForwardFine':
-          state.seekBy(5)
+          state.seekBy(5, event.repeat)
           return true
         case 'player.volumeUp':
           state.adjustVolume(volumeStep)

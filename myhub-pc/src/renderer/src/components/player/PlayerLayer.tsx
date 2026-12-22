@@ -60,6 +60,7 @@ export function PlayerLayer(): JSX.Element | null {
   const mode = usePlayer((state) => state.mode)
   const floating = usePlayer((state) => state.floating)
   const time = usePlayer((state) => state.time)
+  const seekPreview = usePlayer((state) => state.seekPreview)
   const duration = usePlayer((state) => state.duration)
   const muted = usePlayer((state) => state.muted)
   const volume = usePlayer((state) => state.volume)
@@ -305,7 +306,8 @@ export function PlayerLayer(): JSX.Element | null {
   const brightness = settings['reader.brightness'] < 0 ? 0.5 : settings['reader.brightness']
   const dim = Math.round((1 - brightness) * 60)
   const durationSafe = duration > 0 ? duration : (session.duration ?? 0)
-  const percent = durationSafe > 0 ? Math.max(0, Math.min(1, time / durationSafe)) : 0
+  const displayTime = seekPreview ?? time
+  const percent = durationSafe > 0 ? Math.max(0, Math.min(1, displayTime / durationSafe)) : 0
 
   return (
     <div
@@ -390,8 +392,8 @@ export function PlayerLayer(): JSX.Element | null {
           <div className="mini-meta">
             <div className="mini-title">{session.title || session.name}</div>
             <div className="mini-sub">
-              {session.mediaType === 'audio' ? '音频' : '正在播放'} · {formatDuration(time)} /{' '}
-              {formatDuration(durationSafe)}
+              {session.mediaType === 'audio' ? '音频' : '正在播放'} · {formatDuration(displayTime)}{' '}
+              / {formatDuration(durationSafe)}
             </div>
           </div>
           <div className="mini-actions">
