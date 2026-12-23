@@ -20,7 +20,7 @@ import type {
 } from '@shared/types'
 import { extOf } from '@shared/constants'
 import { filterEntries, sortEntries } from '@shared/sort'
-import { formatBytes, formatDateTime, formatPercent } from '@shared/format'
+import { formatBytes, formatDate, formatDateTime, formatPercent } from '@shared/format'
 import { api, errorText } from '../lib/api'
 import { confirmDialog } from '../lib/confirm'
 import { Icon, type IconName } from '../lib/icons'
@@ -109,10 +109,10 @@ function fileTypeLabel(entry: FileEntry): string {
   return entry.ext || '文件'
 }
 
-/** 副标题统一为「类型 · 体积 · 修改时间」，列表 / 网格 / 属性共用 */
+/** 副标题统一为「类型 · 体积 · 修改日期」，列表 / 网格共用（不含时分秒） */
 function entryCaption(entry: FileEntry): string {
   if (entry.isDir) return '文件夹'
-  return `${fileTypeLabel(entry)} · ${formatBytes(entry.size)} · ${formatDateTime(entry.modTime)}`
+  return `${fileTypeLabel(entry)} · ${formatBytes(entry.size)} · ${formatDate(entry.modTime)}`
 }
 
 function gridStyle(lines: number): CSSProperties {

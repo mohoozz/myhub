@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatBytes,
+  formatDate,
   formatDateTime,
   formatDuration,
   formatPercent,
@@ -50,5 +51,15 @@ describe('formatRelativeTime', () => {
 describe('formatDateTime', () => {
   it('0 返回占位', () => {
     expect(formatDateTime(0)).toBe('—')
+  })
+})
+
+describe('formatDate', () => {
+  it('仅输出日期，不含时分秒', () => {
+    expect(formatDate(0)).toBe('—')
+    const formatted = formatDate(new Date(2026, 11, 15, 18, 30, 40).getTime())
+    expect(formatted).not.toMatch(/\d{1,2}:\d{2}/)
+    expect(formatted).toContain('2026')
+    expect(formatted).toContain('15')
   })
 })

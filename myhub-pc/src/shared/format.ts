@@ -53,6 +53,11 @@ export function formatDateTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString('zh-CN', { hour12: false })
 }
 
+export function formatDate(timestamp: number): string {
+  if (!timestamp) return '—'
+  return new Date(timestamp).toLocaleDateString('zh-CN')
+}
+
 export function formatPercent(value: number): string {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
   return `${Math.round(clamped * 100)}%`
