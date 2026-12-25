@@ -1,8 +1,9 @@
 import { app, globalShortcut, nativeTheme, powerMonitor } from 'electron'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { APP_ID, APP_NAME } from '@shared/constants'
-import type { SettingsKey } from '@shared/settings'
-import { getAppPaths, runStorageMigration } from './paths'
+import type { SettingsKey, ThemeMode } from '@shared/settings'
+import { getAppPaths, readBootstrapConfig, runStorageMigration } from './paths'
 import { markQuitting } from './quit-state'
 import { queueOpenFiles } from './open-files'
 import { logger } from '../utils/logger'
@@ -38,6 +39,27 @@ let quitting = false
 let lastFocusProbeAt = 0
 /** 进程启动时间：用于首屏就绪基线日志（<2.5s 目标） */
 const bootStartedAt = Date.now()
+
+/**
+ * 启动窗显示前预读主题模式：settings.load 在迁移与数据库初始化之后，
+ * 若不预读则「暗色模式 + 浅色系统」会先出现浅色启动窗再切黑。
+ */
+function peekThemeMode(settingsFile: string): ThemeMode {
+  try {
+    let file = settingsFile
+    const migrateFrom = readBootstrapConfig().migrateDataFrom
+    if (migrateFrom) {
+      const legacy = join(migrateFrom, 'settings.json')
+      if (existsSync(legacy)) file = legacy
+    }
+    if (!existsSync(file)) return 'system'
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    const mode = raw['app.themeMode']
+    return mode === 'light' || mode === 'dark' ? mode : 'system'
+  } catch {
+    return 'system'
+  }
+}
 
 /** 从命令行提取真实存在的文件参数（文件关联 / 拖到图标上打开） */
 function fileArgsFrom(argv: string[]): string[] {
@@ -111,6 +133,8 @@ export async function bootstrap(): Promise<void> {
 
   await app.whenReady()
 
+  // 启动窗先解析已保存主题，避免暗色模式先闪浅色启动窗
+  nativeTheme.themeSource = peekThemeMode(paths.settingsFile)
   // 启动窗先于业务初始化显示，避免数据库迁移等耗时造成长白屏
   createLoadingWindow()
   const loadingFallback = setTimeout(() => closeLoadingWindow(), 15_000)

@@ -2427,9 +2427,13 @@ button:disabled.pressed,
   -webkit-app-region: drag;
 }
 
-/* 查看器覆盖整个窗口，顶部条为 macOS 原生交通灯让位（Windows 已隐藏自绘窗口按钮） */
+/* 查看器覆盖整个窗口，顶部条需要为右上角自绘窗口按钮 / macOS 原生交通灯让位 */
 .viewer-bar.mac {
   padding-left: 84px;
+}
+
+.viewer-bar:not(.mac) {
+  padding-right: 148px;
 }
 
 .viewer-bar button,
@@ -2769,9 +2773,9 @@ button:disabled.pressed,
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.72), transparent);
 }
 
-/* 播放器整窗显示时右侧窗口按钮已隐藏，不再额外让位 */
+/* 主窗口标题栏按钮避让：自绘按钮 3 × 46px，再留 10px 余量；全屏/透明控制窗不加 */
 .p-top.win {
-  padding-right: 14px;
+  padding-right: 148px;
 }
 
 /* 播放器盖住自绘标题栏后由自身顶栏接管窗口拖拽；按钮必须放行点击，否则同样被吞 */
@@ -3527,6 +3531,10 @@ html.player-overlay #root {
   padding-left: 84px;
 }
 
+.novel-topbar:not(.mac) {
+  padding-right: 148px;
+}
+
 .novel-topbar button,
 .novel-topbar input {
   -webkit-app-region: no-drag;
@@ -4089,6 +4097,10 @@ html.player-overlay #root {
 
 .comic-topbar.mac {
   padding-left: 84px;
+}
+
+.comic-topbar:not(.mac) {
+  padding-right: 148px;
 }
 
 .comic-topbar .cbtn {

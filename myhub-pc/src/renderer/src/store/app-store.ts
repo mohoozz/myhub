@@ -118,6 +118,20 @@ function applyTheme(dark: boolean): void {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
 }
 
+/**
+ * 首屏主题：主进程创建窗口前已按保存的偏好设置 nativeTheme.themeSource，
+ * 因此 prefers-color-scheme 即最终主题；在首次渲染前同步写入，避免先白后黑。
+ */
+function resolveInitialDark(): boolean {
+  const attr = document.documentElement.dataset.theme
+  if (attr === 'dark') return true
+  if (attr === 'light') return false
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+const initialDark = resolveInitialDark()
+applyTheme(initialDark)
+
 export const useApp = create<AppState>((set, get) => ({
   ready: false,
   page: 'reading',
@@ -131,7 +145,7 @@ export const useApp = create<AppState>((set, get) => ({
   downloadsOpen: false,
   updateStatus: null,
   dpr: window.devicePixelRatio || 1,
-  dark: false,
+  dark: initialDark,
   locked: false,
   sidebarOpen: false,
   resetToken: 0,

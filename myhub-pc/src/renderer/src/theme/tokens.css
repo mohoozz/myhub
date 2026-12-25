@@ -66,6 +66,34 @@
   color-scheme: dark;
 }
 
+/*
+ * 启动首屏（渲染层尚未写入 data-theme 前）：跟随主进程 nativeTheme.themeSource
+ * 解析出的 prefers-color-scheme，避免暗色模式先白后黑。
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --page-bg: #000000;
+    --card-bg: #121212;
+    --sidebar-bg: #0a0a0a;
+    --card-border: #262626;
+    --field-fill: #1c1c1e;
+    --text-primary: #e0e0e0;
+    --text-secondary: #888888;
+    --text-faint: #5a5a5e;
+    --separator: #262626;
+    --hover: rgba(59, 130, 246, 0.12);
+    --overlay-bg: rgba(18, 18, 18, 0.94);
+    --titlebar-bg: #0d0d0d;
+    --thumb-bg: #1c1c1e;
+    --primary: #3b82f6;
+    --primary-ink: #93b4f8;
+    --primary-soft: rgba(59, 130, 246, 0.16);
+    --primary-soft-strong: rgba(59, 130, 246, 0.22);
+
+    color-scheme: dark;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
