@@ -390,6 +390,8 @@ class FileOpsService {
 
         if (sameSource) {
           if (kind === 'move') {
+            // 移动前先释放播放占用（正在读取时部分 NAS 会对 MOVE 返回 403/423）
+            await players.releaseIfTouches(connId, [source])
             try {
               await withTransientRetry(() => srcAdapter.move(source, dest))
             } catch (error) {
@@ -408,6 +410,7 @@ class FileOpsService {
         } else {
           await copyAcross(srcAdapter, source, destAdapter, dest, tracker)
           if (kind === 'move') {
+            await players.releaseIfTouches(connId, [source])
             await withTransientRetry(() => srcAdapter.remove(source))
             deleteProgressPath(database.connection, connId, source)
             favorites.removePath(connId, source)
@@ -450,6 +453,9 @@ class FileOpsService {
         snapshots.set(path, buildSnapshot(connId, path))
       }
     }
+    // 删除前释放播放占用：被删文件正在播放（含其所在目录下的文件）时先停会话，
+    // 避免服务端因读句柄仍打开而拒绝 MOVE/DELETE（WebDAV 常表现为 403）
+    await players.releaseIfTouches(connId, paths)
     const bump = (): void => tracker.advance(1)
     let result: DeleteResult
     try {

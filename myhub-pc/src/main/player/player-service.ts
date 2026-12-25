@@ -1164,6 +1164,27 @@ class PlayerService {
     if (removed) void this.close()
   }
 
+  /**
+   * 删除/移动前释放占用：目标正在播放时先终止会话、中止回环读流与子进程。
+   * 部分 WebDAV/NAS 在文件仍被读取时对 MOVE/DELETE 返回 403/423，不先停播会稳定失败。
+   */
+  async releaseIfTouches(connId: string, paths: readonly string[]): Promise<boolean> {
+    const context = this.current
+    if (!context || context.session.connId !== connId) return false
+    const path = context.session.path
+    const touched = paths.some((raw) => {
+      const clean = normalizeVirtualPath(raw)
+      return clean === '/' || path === clean || path.startsWith(`${clean}/`)
+    })
+    if (!touched) return false
+    const name = context.session.name
+    await this.close()
+    logger.info('player', `删除/移动前已停止播放并释放占用：${name}`)
+    // 读流中止与子进程退出到服务端真正释放句柄之间有短暂延迟
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    return true
+  }
+
   saveProgress(progress: PlayerProgress): void {
     const context = this.current
     if (!context || !database.isOpen()) return

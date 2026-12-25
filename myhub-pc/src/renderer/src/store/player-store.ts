@@ -199,6 +199,8 @@ let fallbackPending = false
 
 const TIME_REPORT_MS = 1000
 const PROGRESS_SAVE_MS = 10_000
+/** seek 落地判定容差：`<video>` 时间与此前目标相差在此范围内才解除预览保持 */
+const SEEK_SETTLE_TOLERANCE = 0.5
 const REMUX_PREROLL = 2
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 
@@ -667,7 +669,7 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
       const bufferedEnd = Math.max(get().bufferedEnd, bufferedEndOf(video))
       const needsPause = clamped > bufferedEnd + 0.25
       const wasPlaying = !video.paused
-      set({ time: clamped, seekPending: true, seekPreview: null })
+      set({ time: clamped, seekPending: true, seekPreview: clamped })
       if (needsPause && wasPlaying) {
         // 未缓冲 seek 先停帧：此帧 pause() 不回报，避免菊花消失 / 进度回弹
         set({ pendingResume: true })
@@ -679,14 +681,19 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
           setSourceOffset(offsetFromRemuxUrl(outcome.remuxUrl))
           await loadSource(video, outcome.remuxUrl)
           video.currentTime = Math.max(0, clamped - sourceOffset)
-          set({ time: clamped, seekPending: false, pendingResume: false })
+          set({
+            time: clamped,
+            seekPending: false,
+            pendingResume: false,
+            ...(repeatSeek === null && repeatSeekTimer === null ? { seekPreview: null } : {})
+          })
           report('seeked', { currentTime: clamped })
           if (get().desiredPlay || wasPlaying) void video.play().catch(() => undefined)
         } else if (outcome.tier === 'A') {
           video.currentTime = clamped
         }
       } catch (error) {
-        set({ seekPending: false, pendingResume: false })
+        set({ seekPending: false, pendingResume: false, seekPreview: null })
         get().videoError(errorText(error))
       }
       get().showFeedback('forward', formatDuration(clamped), hint)
@@ -1006,12 +1013,26 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     report,
 
     videoTime(currentTime, bufferedEnd) {
-      const { session } = get()
+      const state = get()
+      const { session } = state
       if (!session) return
       const time = Math.max(0, sourceOffset + currentTime)
       const buffered = Math.max(0, sourceOffset + bufferedEnd)
-      const duration = get().duration || session.duration
-      set({ time, bufferedEnd: buffered, duration })
+      const duration = state.duration || session.duration
+      // seek 未落地前（Tier A 等待 seeked / Tier B 重新 loadSource），`<video>` 仍停在旧位置
+      // 或时间轴归零；此时回写 `time` 会把进度条从 seek 目标拉回旧播放位置（长按方向键回弹）
+      if (state.seekPending && state.seekPreview !== null) {
+        if (Math.abs(time - state.seekPreview) > SEEK_SETTLE_TOLERANCE) {
+          set({ bufferedEnd: buffered, duration })
+          if (state.pendingResume && !videoElement?.paused) {
+            set({ seekPending: false, pendingResume: false })
+          }
+          return
+        }
+        set({ time, bufferedEnd: buffered, duration, seekPending: false, seekPreview: null })
+      } else {
+        set({ time, bufferedEnd: buffered, duration })
+      }
       const now = Date.now()
       if (now - lastTimeReportAt >= TIME_REPORT_MS) {
         lastTimeReportAt = now
@@ -1055,8 +1076,13 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
     },
 
     videoSeeked() {
-      const { pendingResume, desiredPlay } = get()
-      set({ seekPending: false })
+      const { pendingResume, desiredPlay, seekPending } = get()
+      const coalescing = repeatSeek !== null || repeatSeekTimer !== null
+      set({
+        seekPending: false,
+        // 长按合并窗口内可能已有更新的预览目标，不能被上一次 seek 的 seeked 清掉
+        ...(seekPending && !coalescing ? { seekPreview: null } : {})
+      })
       report('seeked', { currentTime: absoluteTime() })
       if (pendingResume && desiredPlay) {
         set({ pendingResume: false })
@@ -1096,7 +1122,13 @@ export const usePlayer = create<PlayerUiState>((set, get) => {
         return
       }
       report('error', message ? { error: { message } } : {})
-      set({ error: { message }, busy: false, chromeVisible: true })
+      set({
+        error: { message },
+        busy: false,
+        chromeVisible: true,
+        seekPending: false,
+        seekPreview: null
+      })
     },
 
     async videoUnsupported(message) {

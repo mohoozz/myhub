@@ -48,12 +48,16 @@ async function alreadyMoved(
  */
 const DELETE_RETRY_DELAYS: readonly number[] = [500, 1000, 2000, 3000]
 
-/** 删除可重试错误：占用（Busy）/ 网络（Offline）/ 409 冲突 / 429 限流 / 5xx（501 不支持除外）/ 响应异常 */
-function isRetryableDeleteError(error: unknown): boolean {
+/**
+ * 删除可重试错误：占用（Busy）/ 网络（Offline）/ 409 冲突 / 429 限流 / 5xx（501 不支持除外）/ 响应异常；
+ * allowForbidden 时 403 也重试——部分 NAS 在文件仍被读取时会以 403 拒绝 MOVE/DELETE，句柄释放后即可成功。
+ */
+function isRetryableDeleteError(error: unknown, allowForbidden: boolean): boolean {
   const shape = storageErrorShape(error)
   if (shape.code === 'Busy' || shape.code === 'Offline' || shape.code === 'InvalidResponse') {
     return true
   }
+  if (allowForbidden && shape.code === 'AuthFailed' && shape.status === 403) return true
   if (shape.code === 'Http' && typeof shape.status === 'number') {
     const status = shape.status
     if (status === 409 || status === 423 || status === 429 || status === 408) return true
@@ -62,14 +66,17 @@ function isRetryableDeleteError(error: unknown): boolean {
   return false
 }
 
-async function withDeleteRetry<T>(run: () => Promise<T>): Promise<T> {
+async function withDeleteRetry<T>(
+  run: () => Promise<T>,
+  allowForbidden = true
+): Promise<T> {
   let attempt = 0
   for (;;) {
     try {
       return await run()
     } catch (error) {
       const waitMs = DELETE_RETRY_DELAYS[attempt]
-      if (waitMs === undefined || !isRetryableDeleteError(error)) throw error
+      if (waitMs === undefined || !isRetryableDeleteError(error, allowForbidden)) throw error
       attempt += 1
       await new Promise((resolve) => setTimeout(resolve, waitMs))
     }
@@ -164,7 +171,7 @@ class TrashService {
     let completed = 0
 
     try {
-      await withDeleteRetry(() => adapter.mkdir(TRASH_DIR))
+      await withDeleteRetry(() => adapter.mkdir(TRASH_DIR), false)
     } catch (error) {
       const shape = storageErrorShape(error)
       const message = describeFailure(error)

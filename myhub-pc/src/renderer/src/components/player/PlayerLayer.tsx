@@ -61,6 +61,7 @@ export function PlayerLayer(): JSX.Element | null {
   const floating = usePlayer((state) => state.floating)
   const time = usePlayer((state) => state.time)
   const seekPreview = usePlayer((state) => state.seekPreview)
+  const seekTarget = usePlayer((state) => state.status?.seekTarget ?? null)
   const duration = usePlayer((state) => state.duration)
   const muted = usePlayer((state) => state.muted)
   const volume = usePlayer((state) => state.volume)
@@ -306,7 +307,7 @@ export function PlayerLayer(): JSX.Element | null {
   const brightness = settings['reader.brightness'] < 0 ? 0.5 : settings['reader.brightness']
   const dim = Math.round((1 - brightness) * 60)
   const durationSafe = duration > 0 ? duration : (session.duration ?? 0)
-  const displayTime = seekPreview ?? time
+  const displayTime = seekPreview ?? seekTarget ?? time
   const percent = durationSafe > 0 ? Math.max(0, Math.min(1, displayTime / durationSafe)) : 0
 
   return (
