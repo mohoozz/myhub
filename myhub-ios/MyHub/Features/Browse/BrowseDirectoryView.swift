@@ -365,21 +365,40 @@ struct BrowseDirectoryView: View {
                             try await viewModel.delete(paths: targets)
                             undoToast.finish("已将 \(targets.count) 项移入回收站")
                         } catch let trashError as BrowseDirectoryViewModel.TrashError {
-                            // 仅对未成功的剩余项降级真删确认
+                            // 仅对未成功的剩余项分流处理
                             let remaining = targets.subtracting(trashError.movedToTrash)
                             if remaining.isEmpty {
                                 // 全部都已在回收站（只是收尾步骤报错）：给结果，不让吐司空着消失
                                 undoToast.finish("已将 \(trashError.movedToTrash.count) 项移入回收站")
-                            } else {
-                                // 回收站不可用 → 由降级弹窗接管提示，跳过吐司避免与弹窗重复
+                            } else if trashError.kind == .trashUnavailable {
+                                // 回收站能力缺失 → 由降级弹窗接管提示，跳过吐司避免与弹窗重复
                                 undoToast.dismiss()
                                 forceDeleteReason = trashError.reason
                                 forceDeletePaths = remaining
+                            } else {
+                                // 占用/网络等瞬时失败：稍后重试仍可移入回收站，不引导彻底删除
+                                undoToast.dismiss()
+                                let hint: String
+                                switch trashError.kind {
+                                case .busy:
+                                    hint = "文件可能仍被占用或网络不稳，请稍后重试（仍会移入回收站）"
+                                case .permanent:
+                                    hint = "请检查文件权限或稍后重试"
+                                case .trashUnavailable:
+                                    hint = "请稍后重试"
+                                }
+                                let reason = trashError.reason.map { "（\($0)）" } ?? ""
+                                viewModel.operationError = "删除失败 \(remaining.count) 项\(reason)。\(hint)"
                             }
                         } catch {
+                            // 兜底：仅回收站能力缺失才引导彻底删除
                             undoToast.dismiss()
-                            forceDeleteReason = error.localizedDescription
-                            forceDeletePaths = targets
+                            if BrowseDirectoryViewModel.classifyDeleteFailure(error) == .trashUnavailable {
+                                forceDeleteReason = error.localizedDescription
+                                forceDeletePaths = targets
+                            } else {
+                                viewModel.operationError = "删除失败：\(error.localizedDescription)。请稍后重试"
+                            }
                         }
                     }
                 }
@@ -1098,7 +1117,10 @@ struct BrowseDirectoryView: View {
             }
         } catch {
             undoToast.dismiss()
-            viewModel.operationError = "删除失败：\(entry.name)（\(error.localizedDescription)）。请稍后重试"
+            let hint = BrowseDirectoryViewModel.classifyDeleteFailure(error) == .busy
+                ? "文件可能仍被占用或网络不稳，请稍后重试（仍会移入回收站）"
+                : "请稍后重试"
+            viewModel.operationError = "删除失败：\(entry.name)（\(error.localizedDescription)）。\(hint)"
         }
     }
 

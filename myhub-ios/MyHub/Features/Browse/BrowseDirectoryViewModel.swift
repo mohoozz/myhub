@@ -27,23 +27,38 @@ final class BrowseDirectoryViewModel: ObservableObject {
         }
     }
 
+    /// 删除失败分类：只有「回收站不可用」才引导彻底删除，占用/网络类应提示稍后重试
+    enum DeleteFailureKind: Equatable {
+        /// 回收站能力缺失/被服务端拒绝（405/501/507、无法创建 .trash 等）
+        case trashUnavailable
+        /// 文件被占用或网络/服务端瞬时错误：稍后重试仍可移入回收站
+        case busy
+        /// 权限、源不存在等确定性失败
+        case permanent
+    }
+
     /// 回收站不支持或移动失败时的降级错误（UI 引导真删确认）
     enum TrashError: Error, LocalizedError {
         /// movedToTrash：本次已成功移入回收站、无需再彻底删除的路径
-        case unsupported(movedToTrash: Set<String>, reason: String?)
+        case unsupported(movedToTrash: Set<String>, reason: String?, kind: DeleteFailureKind)
         var errorDescription: String? {
             if let reason { return "移入回收站失败：\(reason)" }
             return "该连接源不支持回收站"
         }
         /// 本次已移入回收站的路径（降级真删时需排除，避免对已移走的文件重复删除并误报失败）
         var movedToTrash: Set<String> {
-            if case .unsupported(let paths, _) = self { return paths }
+            if case .unsupported(let paths, _, _) = self { return paths }
             return []
         }
         /// 失败原因摘要（UI 展示「无法使用回收站」弹窗时附带）
         var reason: String? {
-            if case .unsupported(_, let reason) = self { return reason }
+            if case .unsupported(_, let reason, _) = self { return reason }
             return nil
+        }
+        /// 失败分类（决定 UI 是引导彻底删除还是提示稍后重试）
+        var kind: DeleteFailureKind {
+            if case .unsupported(_, _, let kind) = self { return kind }
+            return .permanent
         }
     }
 
@@ -497,10 +512,12 @@ final class BrowseDirectoryViewModel: ObservableObject {
     func delete(paths: Set<String>) async throws {
         guard let adapter else { return }
         let targets = deleteTargets(for: paths)
+        var trashDirError: Error?
         do {
             try await adapter.mkdir("/.trash")
         } catch {
-            // 目录已存在或创建失败均继续尝试移动
+            // 目录已存在或创建失败均继续尝试移动；记下失败用于区分「回收站不可用」与占用/瞬时错误
+            trashDirError = error
         }
         let stamp = Self.trashStamp()
         var movedPaths: [String] = []
@@ -514,7 +531,7 @@ final class BrowseDirectoryViewModel: ObservableObject {
                 let trashPath = "/.trash/\(trashName)"
                 do {
                     // 占用类瞬时失败自动重试：刚播放完的文件服务端句柄可能尚未释放
-                    try await Self.withOccupancyRetry { try await adapter.move(sourcePath, trashPath) }
+                    try await Self.retryMove(adapter: adapter, from: sourcePath, to: trashPath)
                 } catch {
                     failureReason = Self.failureHint(for: error)
                     throw error
@@ -527,7 +544,12 @@ final class BrowseDirectoryViewModel: ObservableObject {
         } catch {
             // 部分成功：已移入回收站的文件同样清理阅读记录并立即从列表移除
             finishTrashMove(movedPaths, knownDirs: movedDirs)
-            throw TrashError.unsupported(movedToTrash: Set(movedPaths), reason: failureReason)
+            var kind = Self.classifyDeleteFailure(error)
+            if kind == .permanent, let trashDirError,
+               Self.classifyDeleteFailure(trashDirError) == .trashUnavailable {
+                kind = .trashUnavailable
+            }
+            throw TrashError.unsupported(movedToTrash: Set(movedPaths), reason: failureReason, kind: kind)
         }
         // 移入回收站即删除对应阅读记录（还原后无需还原记录）
         finishTrashMove(movedPaths, knownDirs: movedDirs)
@@ -586,8 +608,8 @@ final class BrowseDirectoryViewModel: ObservableObject {
         }
         let stamp = Self.trashStamp()
         let trashPath = "/.trash/\(stamp)-\(entry.name)"
-        // 占用类瞬时失败自动重试
-        try await Self.withOccupancyRetry { try await adapter.move(entry.path, trashPath) }
+        // 占用类瞬时失败自动重试（含幂等校验：响应丢失但服务端已移动时不误报失败）
+        try await Self.retryMove(adapter: adapter, from: entry.path, to: trashPath)
         await writeTrashMeta(adapter: adapter, trashPath: trashPath, entry: entry)
         var items: [SwipeTrashReceipt.Item] = [.init(entry: entry, trashPath: trashPath)]
 
@@ -595,9 +617,7 @@ final class BrowseDirectoryViewModel: ObservableObject {
         for companion in companions {
             let companionTrashPath = "/.trash/\(stamp)-\(companion.name)"
             do {
-                try await Self.withOccupancyRetry {
-                    try await adapter.move(companion.path, companionTrashPath)
-                }
+                try await Self.retryMove(adapter: adapter, from: companion.path, to: companionTrashPath)
             } catch {
                 AppLogger.shared.log(
                     "同名文件移入回收站失败 name=\(companion.name) error=\(error.localizedDescription)",
@@ -637,7 +657,7 @@ final class BrowseDirectoryViewModel: ObservableObject {
                 counter += 1
             }
             do {
-                try await Self.withOccupancyRetry { try await adapter.move(item.trashPath, candidate) }
+                try await Self.retryMove(adapter: adapter, from: item.trashPath, to: candidate)
             } catch {
                 failure = failure ?? error.localizedDescription
                 continue
@@ -677,8 +697,8 @@ final class BrowseDirectoryViewModel: ObservableObject {
         let dirs = Set(targets.filter { entry(for: $0)?.isDir == true })
         for sourcePath in targets.sorted() {
             do {
-                // 占用类瞬时失败自动重试
-                try await Self.withOccupancyRetry { try await adapter.delete(sourcePath) }
+                // 占用类瞬时失败自动重试（含幂等校验：源已不存在说明删除已生效）
+                try await Self.retryDelete(adapter: adapter, path: sourcePath)
                 deletedPaths.append(sourcePath)
             } catch {
                 failed.append("\(StoragePath.fileName(of: sourcePath))（\(Self.failureHint(for: error))）")
@@ -698,6 +718,12 @@ final class BrowseDirectoryViewModel: ObservableObject {
 
  // MARK: - 删除类操作容错
 
+    /// 占用重试退避：刚播放完/其他客户端仍持有句柄时，服务端释放常需数秒，
+    /// 总等待约 6.5s（0.5s/1s/2s/3s），避免刚等一小会儿就把瞬时占用误判为「回收站不可用」
+    private static let deleteRetryDelays: [UInt64] = [
+        500_000_000, 1_000_000_000, 2_000_000_000, 3_000_000_000
+    ]
+
     /// 占用/瞬时类错误自动重试：文件刚播放完时服务端（NAS）可能仍持有读取句柄
     private static func withOccupancyRetry<T>(_ operation: () async throws -> T) async throws -> T {
         var attempt = 0
@@ -705,15 +731,75 @@ final class BrowseDirectoryViewModel: ObservableObject {
             do {
                 return try await operation()
             } catch {
+                guard attempt < deleteRetryDelays.count,
+                      isRetryableOccupancyError(error) else { throw error }
+                let wait = deleteRetryDelays[attempt]
                 attempt += 1
-                guard attempt < 3, isRetryableOccupancyError(error) else { throw error }
                 AppLogger.shared.log(
                     "删除类操作失败，退避后重试（第 \(attempt) 次）error=\(error.localizedDescription)",
                     level: .warn, module: "browse"
                 )
-                try? await Task.sleep(nanoseconds: UInt64(attempt) * 600_000_000)
+                try? await Task.sleep(nanoseconds: wait)
             }
         }
+    }
+
+    /// 移入回收站/撤销还原的 move：占用重试 + 幂等校验（响应丢失但服务端已移动时不误报失败）
+    private static func retryMove(adapter: StorageAdapter, from source: String, to dest: String) async throws {
+        do {
+            try await withOccupancyRetry { try await adapter.move(source, dest) }
+        } catch {
+            if await movedSuccessfully(adapter, source: source, dest: dest) { return }
+            throw error
+        }
+    }
+
+    /// 彻底删除：占用重试 + 幂等校验（源已不存在说明删除已生效）
+    private static func retryDelete(adapter: StorageAdapter, path: String) async throws {
+        do {
+            try await withOccupancyRetry { try await adapter.delete(path) }
+        } catch {
+            if (try? await adapter.stat(path)) == nil { return }
+            throw error
+        }
+    }
+
+    private static func movedSuccessfully(_ adapter: StorageAdapter, source: String, dest: String) async -> Bool {
+        let sourceGone = (try? await adapter.stat(source)) == nil
+        let destExists = (try? await adapter.stat(dest)) != nil
+        return sourceGone && destExists
+    }
+
+    /// 删除失败分类：仅「回收站不可用」才引导彻底删除；占用/网络类提示稍后重试
+    static func classifyDeleteFailure(_ error: Error) -> DeleteFailureKind {
+        if let trashError = error as? TrashError { return trashError.kind }
+        if let storage = error as? StorageError {
+            switch storage {
+            case .http(let status, _):
+                if status == 405 || status == 501 || status == 507 { return .trashUnavailable }
+                if status == 409 || status == 423 || status == 429 || status == 408 { return .busy }
+                if (500...599).contains(status) { return .busy }
+                return .permanent
+            case .authenticationFailed, .notFound, .invalidPath, .invalidConfig, .unsupportedProtocol:
+                return .permanent
+            case .invalidResponse:
+                return .busy
+            case .offline:
+                return .busy
+            case .underlying(let inner):
+                return classifyDeleteFailure(inner)
+            }
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost,
+                 .notConnectedToInternet, .dnsLookupFailed:
+                return .busy
+            default:
+                return .permanent
+            }
+        }
+        return .permanent
     }
 
     /// 可重试错误：服务端瞬时占用/网关错误（423/409/429/5xx、异常响应）与网络抖动/超时
@@ -721,8 +807,13 @@ final class BrowseDirectoryViewModel: ObservableObject {
         if let storage = error as? StorageError {
             switch storage {
             case .http(let status, _):
-                return status == 409 || status == 423 || status == 429 || (500...599).contains(status)
+                // 501/507 属能力/容量拒绝，不重试；5xx 其余与 408 瞬时错误重试
+                if status == 501 || status == 507 { return false }
+                return status == 408 || status == 409 || status == 423 || status == 429
+                    || (500...599).contains(status)
             case .invalidResponse:
+                return true
+            case .offline:
                 return true
             case .underlying(let inner):
                 return isRetryableOccupancyError(inner)

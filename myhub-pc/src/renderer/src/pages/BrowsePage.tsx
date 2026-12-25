@@ -706,29 +706,61 @@ export function BrowsePage(): JSX.Element {
       setMultiMode(false)
     }
     if (!permanent && failed.length > 0) {
-      // 回收站不可用（整批或混合批次）：仅对失败项询问是否降级为彻底删除
+      // 按失败分类分流：只有回收站能力缺失才引导彻底删除；占用/网络类只提示稍后重试
       const failedPaths = new Set(failed.map((item) => item.path))
       const onlyFailed = targets.filter((entry) => failedPaths.has(entry.path))
-      const reason = failed[0].message
-      const code = failed[0].code ? `（${failed[0].code}）` : ''
-      if (onlyFailed.length > 0) {
+      const kindByPath = new Map(failed.map((item) => [item.path, item.kind]))
+      const reveal = (entry: FileEntry): string => {
+        const item = failed.find((f) => f.path === entry.path)
+        const code = item?.code ? `（${item.code}）` : ''
+        return `${item?.message ?? ''}${code}`
+      }
+      const unavailable = onlyFailed.filter(
+        (entry) => kindByPath.get(entry.path) === 'trash-unavailable'
+      )
+      const retryable = onlyFailed.filter((entry) => kindByPath.get(entry.path) === 'busy')
+      const fatal = onlyFailed.filter((entry) => kindByPath.get(entry.path) === 'permanent')
+      if (unavailable.length > 0) {
         const confirmed = await confirmDialog({
           title: '彻底删除',
-          message: `回收站不可用：${reason}${code}\n是否只对失败的 ${onlyFailed.length} 项降级为彻底删除？此操作不可恢复。`,
+          message: `回收站不可用：${reveal(unavailable[0])}\n是否只对失败的 ${unavailable.length} 项降级为彻底删除？此操作不可恢复。`,
           confirmText: '彻底删除',
           danger: true
         })
-        if (confirmed) await removeEntries(onlyFailed, true)
-        else if (trashed.length === 0) toast('已取消删除')
-        else toast(`删除失败 ${failed.length} 项：${reason}${code}`, 'error')
-      } else if (trashed.length === 0) {
-        toast('已取消删除')
-      } else {
-        toast(`删除失败 ${failed.length} 项：${reason}${code}`, 'error')
+        if (confirmed) await removeEntries(unavailable, true)
+        else if (trashed.length === 0 && retryable.length === 0 && fatal.length === 0)
+          toast('已取消删除')
+        else toast(`删除失败 ${unavailable.length} 项：${reveal(unavailable[0])}`, 'error')
+      }
+      if (retryable.length > 0) {
+        // 占用/瞬时类失败：稍后重试仍可移入回收站，不提供彻底删除
+        toast(
+          `${retryable.length} 项删除失败：${reveal(retryable[0])}；文件可能仍被占用或网络不稳，稍后重试仍会移入回收站`,
+          'error',
+          { label: '重试', run: () => void removeEntries(retryable) }
+        )
+      }
+      if (fatal.length > 0) {
+        toast(`删除失败 ${fatal.length} 项：${reveal(fatal[0])}`, 'error')
       }
     } else if (failed.length > 0) {
+      // 彻底删除失败：占用/网络类同样只提示重试
+      const retryablePaths = new Set(
+        failed.filter((item) => item.kind === 'busy').map((item) => item.path)
+      )
+      const retryTargets = targets.filter((entry) => retryablePaths.has(entry.path))
       const code = failed[0].code ? `（${failed[0].code}）` : ''
-      toast(`删除失败 ${failed.length} 项：${failed[0].message}${code}`, 'error')
+      if (retryTargets.length > 0) {
+        toast(
+          `${retryTargets.length} 项删除失败：${failed[0].message}${code}；文件可能仍被占用，请稍后重试`,
+          'error',
+          { label: '重试', run: () => void removeEntries(retryTargets, true) }
+        )
+        const otherFailed = failed.length - retryTargets.length
+        if (otherFailed > 0) toast(`另有 ${otherFailed} 项删除失败：${failed[0].message}${code}`, 'error')
+      } else {
+        toast(`删除失败 ${failed.length} 项：${failed[0].message}${code}`, 'error')
+      }
     }
     if (!permanent && trashed.length > 0) {
       const ids = trashed.map((item) => item.id).filter(Boolean)

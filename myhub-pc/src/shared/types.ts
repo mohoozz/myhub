@@ -341,10 +341,23 @@ export interface TransferState {
   error?: string
 }
 
+/**
+ * 删除失败分类：
+ * - trash-unavailable：回收站能力缺失/被拒，可引导降级为彻底删除；
+ * - busy：占用/网络等瞬时错误，稍后重试即可，不应引导彻底删除；
+ * - permanent：权限、源不存在等确定性失败。
+ */
+export type DeleteFailureKind = 'trash-unavailable' | 'busy' | 'permanent'
+
 /** 批量删除结果：成功进入回收站的 id 与失败明细（含具体原因） */
 export interface DeleteResult {
   trashed: Array<{ id: string; name: string; originalPath: string }>
-  failed: Array<{ path: string; message: string; code?: StorageErrorCode }>
+  failed: Array<{
+    path: string
+    message: string
+    code?: StorageErrorCode
+    kind: DeleteFailureKind
+  }>
 }
 
 /** 文件操作回执：受影响目录由主进程统一广播刷新 */

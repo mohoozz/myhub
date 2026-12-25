@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { DeleteResult, MediaType, TrashEntry } from '@shared/types'
+import type { DeleteFailureKind, DeleteResult, MediaType, TrashEntry } from '@shared/types'
 import { TRASH_DIR_NAME, TRASH_META_SUFFIX } from '@shared/constants'
 import { storageErrorShape, describeFailure } from '../storage/errors'
 import { joinPath, fileNameOf, normalizeVirtualPath, parentPath } from '../storage/path'
@@ -40,6 +40,62 @@ async function alreadyMoved(
   target: string
 ): Promise<boolean> {
   return !(await statOrNull(adapter, source)) && (await statOrNull(adapter, target))
+}
+
+/**
+ * 删除类操作的占用重试窗口：刚播放完/其他客户端仍持有句柄时，服务端释放常需数秒，
+ * 因此退避拉到 0.5s / 1s / 2s / 3s（总等待约 6.5s），避免刚等一小会儿就误判为「回收站不可用」。
+ */
+const DELETE_RETRY_DELAYS: readonly number[] = [500, 1000, 2000, 3000]
+
+/** 删除可重试错误：占用（Busy）/ 网络（Offline）/ 409 冲突 / 429 限流 / 5xx（501 不支持除外）/ 响应异常 */
+function isRetryableDeleteError(error: unknown): boolean {
+  const shape = storageErrorShape(error)
+  if (shape.code === 'Busy' || shape.code === 'Offline' || shape.code === 'InvalidResponse') {
+    return true
+  }
+  if (shape.code === 'Http' && typeof shape.status === 'number') {
+    const status = shape.status
+    if (status === 409 || status === 423 || status === 429 || status === 408) return true
+    return status >= 500 && status !== 501
+  }
+  return false
+}
+
+async function withDeleteRetry<T>(run: () => Promise<T>): Promise<T> {
+  let attempt = 0
+  for (;;) {
+    try {
+      return await run()
+    } catch (error) {
+      const waitMs = DELETE_RETRY_DELAYS[attempt]
+      if (waitMs === undefined || !isRetryableDeleteError(error)) throw error
+      attempt += 1
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+    }
+  }
+}
+
+/**
+ * 失败分类：只有「回收站能力缺失/被拒」才适合向用户提供彻底删除；
+ * 占用/网络类瞬时错误稍后重试仍可正常移入回收站。
+ */
+function classifyDeleteFailure(error: unknown, context: 'trash-dir' | 'item'): DeleteFailureKind {
+  const shape = storageErrorShape(error)
+  if (shape.code === 'Busy' || shape.code === 'Offline' || shape.code === 'InvalidResponse') {
+    return 'busy'
+  }
+  if (shape.code === 'Http') {
+    const status = shape.status
+    if (status === 409 || status === 423 || status === 429 || status === 408) return 'busy'
+    if (typeof status === 'number' && status >= 500 && status !== 501 && status !== 507) return 'busy'
+    if (status === 405 || status === 501 || status === 507) return 'trash-unavailable'
+    if (context === 'trash-dir' && status === 403) return 'trash-unavailable'
+    return 'permanent'
+  }
+  if (shape.code === 'AuthFailed') return context === 'trash-dir' ? 'trash-unavailable' : 'permanent'
+  if (context === 'trash-dir' && shape.code === 'Underlying') return 'trash-unavailable'
+  return 'permanent'
 }
 
 async function writeMeta(
@@ -108,14 +164,15 @@ class TrashService {
     let completed = 0
 
     try {
-      await withTransientRetry(() => adapter.mkdir(TRASH_DIR))
+      await withDeleteRetry(() => adapter.mkdir(TRASH_DIR))
     } catch (error) {
       const shape = storageErrorShape(error)
       const message = describeFailure(error)
+      const kind = classifyDeleteFailure(error, 'trash-dir')
       for (const path of paths) {
-        result.failed.push({ path, message, code: shape.code })
+        result.failed.push({ path, message, code: shape.code, kind })
       }
-      logger.warn('storage', `回收站不可用：${shape.message}`)
+      logger.warn('storage', `回收站不可用（${kind}）：${shape.message}`)
       return result
     }
 
@@ -127,7 +184,7 @@ class TrashService {
         const id = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}__${name}`
         const storedPath = joinPath(TRASH_DIR, id)
         try {
-          await withTransientRetry(() => adapter.move(path, storedPath))
+          await withDeleteRetry(() => adapter.move(path, storedPath))
         } catch (error) {
           if (!(await alreadyMoved(adapter, path, storedPath))) throw error
         }
@@ -142,13 +199,18 @@ class TrashService {
           await writeMeta(adapter, `${storedPath}${TRASH_META_SUFFIX}`, meta)
         } catch (metaError) {
           // 元数据写入失败：回滚文件位置，避免出现无法还原的孤儿项
-          await withTransientRetry(() => adapter.move(storedPath, path)).catch(() => undefined)
+          await withDeleteRetry(() => adapter.move(storedPath, path)).catch(() => undefined)
           throw metaError
         }
         result.trashed.push({ id, name, originalPath: path })
       } catch (error) {
         const shape = storageErrorShape(error)
-        result.failed.push({ path, message: describeFailure(error), code: shape.code })
+        result.failed.push({
+          path,
+          message: describeFailure(error),
+          code: shape.code,
+          kind: classifyDeleteFailure(error, 'item')
+        })
       }
       completed += 1
       onProgress?.(completed)
@@ -172,7 +234,7 @@ class TrashService {
       const path = normalizeVirtualPath(rawPath)
       try {
         try {
-          await withTransientRetry(() => adapter.remove(path))
+          await withDeleteRetry(() => adapter.remove(path))
         } catch (error) {
           // 已不存在说明上一次删除实际成功
           if (await statOrNull(adapter, path)) throw error
@@ -180,7 +242,12 @@ class TrashService {
         result.trashed.push({ id: '', name: fileNameOf(path), originalPath: path })
       } catch (error) {
         const shape = storageErrorShape(error)
-        result.failed.push({ path, message: describeFailure(error), code: shape.code })
+        result.failed.push({
+          path,
+          message: describeFailure(error),
+          code: shape.code,
+          kind: classifyDeleteFailure(error, 'item')
+        })
       }
       completed += 1
       onProgress?.(completed)
